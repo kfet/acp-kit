@@ -115,10 +115,15 @@ func happyAgent(t *testing.T) func(ctx context.Context, method string, params js
 				Meta     struct {
 					Auth struct {
 						SessionID string `json:"sessionId"`
+						ID        string `json:"id"`
+						Wait      bool   `json:"wait"`
 					} `json:"auth"`
 				} `json:"_meta"`
 			}
 			_ = json.Unmarshal(params, &req)
+			if a := req.Meta.Auth; a.Wait {
+				return map[string]any{"_meta": map[string]any{"auth": map[string]any{"state": "ok", "id": a.ID, "url": "wait:" + a.SessionID}}}, nil
+			}
 			if sid := req.Meta.Auth.SessionID; sid != "" {
 				return map[string]any{"_meta": map[string]any{"auth": map[string]any{"state": "ok", "id": sid, "url": req.MethodID}}}, nil
 			}
@@ -239,6 +244,14 @@ func TestPipeAndDispatch(t *testing.T) {
 	mres, err := a.AuthenticateSession(ctx, "sess-A", "mcp:gh", "", "", false)
 	if err != nil || mres.State != "ok" || mres.ID != "sess-A" || mres.URL != "mcp:gh" {
 		t.Fatalf("AuthenticateSession = %#v, %v", mres, err)
+	}
+
+	wres, err := a.WaitAuth(ctx, "sess-A", "mcp:gh", "id-9")
+	if err != nil || wres.State != "ok" || wres.ID != "id-9" || wres.URL != "wait:sess-A" {
+		t.Fatalf("WaitAuth = %#v, %v", wres, err)
+	}
+	if wres, err = a.WaitAuth(ctx, "", "oauth", "id-8"); err != nil || wres.ID != "id-8" || wres.URL != "wait:" {
+		t.Fatalf("WaitAuth unscoped = %#v, %v", wres, err)
 	}
 
 	// Drive a server-initiated session/update to exercise dispatch + sinkFor.

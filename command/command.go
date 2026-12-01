@@ -44,10 +44,12 @@
 // Each conversation can have at most one in-flight login. The first
 // login command (e.g. "!login anthropic") calls the agent's
 // authenticate to produce a URL; the next user turn from the same
-// conversation submits the pasted redirect URL. The broker holds no
-// goroutines — the actual blocking on user input happens inside the
-// agent, parked across turns. The relay only remembers which
-// conversation has a pending login for which method.
+// conversation submits the pasted redirect URL. The actual blocking on
+// user input happens inside the agent, parked across turns; the relay
+// remembers which conversation has a pending login for which method.
+// A login can also finish out of band (device code, a browser on the
+// agent host): when the agent supports it, the broker waits for that in
+// the background and posts the result (see loginwait.go).
 //
 // # Sigils
 //
@@ -517,8 +519,9 @@ type Outcome struct {
 
 // Handle dispatches one user turn. Behaviour:
 //
-//  1. If the conversation has a pending login, treat any non-command
-//     text as the pasted redirect URL.
+//  1. If the conversation has a pending login, treat non-command text
+//     that looks like a code or URL as the paste; other text goes to
+//     the agent (see notAPaste).
 //  2. Otherwise interpret !login [provider|cancel] (and the older
 //     !logins / !cancel-login spellings).
 //
@@ -541,6 +544,9 @@ func (b *Broker) Handle(ctx context.Context, convID, text string) (*Outcome, err
 		// aborts whichever login is pending.
 		if hasSigil && (isCancelLoginBody(body) || isMCPCancelBody(body)) {
 			return b.cancel(ctx, convID, entry)
+		}
+		if !hasSigil && t != "" && !looksLikeAuthPaste(t) {
+			return b.notAPaste(convID, entry)
 		}
 		return b.complete(ctx, convID, entry, t)
 	}
@@ -806,9 +812,11 @@ func (b *Broker) start(ctx context.Context, convID, provider string) (*Outcome, 
 			// passing "" on call 2. This still works against older
 			// fir builds.
 		}
+		e := pendingEntry{methodID: methodID, authID: res.ID}
 		b.mu.Lock()
-		b.pending[convID] = pendingEntry{methodID: methodID, authID: res.ID}
+		b.pending[convID] = e
 		b.mu.Unlock()
+		b.watchLogin(convID, e)
 		var text string
 		if res.Instructions != "" {
 			text = fmt.Sprintf("Open this URL to sign in:\n\n%s\n\n%s\n", res.URL, res.Instructions)
@@ -830,12 +838,15 @@ func (b *Broker) complete(ctx context.Context, convID string, entry pendingEntry
 	if redirect == "" {
 		return &Outcome{Text: fmt.Sprintf("Empty paste — send the code or redirect URL, or `%s`.", entry.cancelHint())}, nil
 	}
+	// Claim the entry before calling the agent: a failed paste means the
+	// user must start over (matches the TUI), and claiming first keeps the
+	// background waiter from also announcing this login's result.
+	if !b.claim(convID, entry) {
+		// The background waiter just finished and announced this login;
+		// the text is ordinary chat now.
+		return nil, nil
+	}
 	res, err := b.authenticate(ctx, entry, redirect, false)
-	// Always drop the pending entry — a failed paste means the user must
-	// start over (matches the TUI: a bad paste aborts and prints the error).
-	b.mu.Lock()
-	delete(b.pending, convID)
-	b.mu.Unlock()
 	if err != nil {
 		return &Outcome{Text: fmt.Sprintf("❌ Login failed: %v\n\nSend `%s` to try again.", err, entry.retryHint())}, nil
 	}
@@ -854,9 +865,9 @@ func (b *Broker) complete(ctx context.Context, convID string, entry pendingEntry
 
 // cancel cancels an in-flight login.
 func (b *Broker) cancel(ctx context.Context, convID string, entry pendingEntry) (*Outcome, error) {
-	b.mu.Lock()
-	delete(b.pending, convID)
-	b.mu.Unlock()
+	if !b.claim(convID, entry) {
+		return &Outcome{Text: "That login already finished."}, nil
+	}
 	if _, err := b.authenticate(ctx, entry, "", true); err != nil {
 		return &Outcome{Text: fmt.Sprintf("Login cancelled (agent reported: %v).", err)}, nil
 	}

@@ -282,11 +282,11 @@ func TestMultiConvIsolation(t *testing.T) {
 	}
 
 	f.res = client.AuthResult{State: "ok"}
-	if _, err := b.Handle(context.Background(), "convB", "paste-B"); err != nil {
+	if _, err := b.Handle(context.Background(), "convB", "https://cb?code=paste-B"); err != nil {
 		t.Fatal(err)
 	}
 	last := f.calls[len(f.calls)-1]
-	if last.id != "id-B" || last.redirect != "paste-B" {
+	if last.id != "id-B" || last.redirect != "https://cb?code=paste-B" {
 		t.Errorf("convB paste used id=%q redirect=%q, want id=id-B redirect=paste-B", last.id, last.redirect)
 	}
 
@@ -298,11 +298,11 @@ func TestMultiConvIsolation(t *testing.T) {
 		t.Error("convB should be cleared")
 	}
 
-	if _, err := b.Handle(context.Background(), "convA", "paste-A"); err != nil {
+	if _, err := b.Handle(context.Background(), "convA", "https://cb?code=paste-A"); err != nil {
 		t.Fatal(err)
 	}
 	last = f.calls[len(f.calls)-1]
-	if last.id != "id-A" || last.redirect != "paste-A" {
+	if last.id != "id-A" || last.redirect != "https://cb?code=paste-A" {
 		t.Errorf("convA paste used id=%q redirect=%q, want id=id-A redirect=paste-A", last.id, last.redirect)
 	}
 }
@@ -315,7 +315,7 @@ func TestPendingPropagatesAuthID(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.res = client.AuthResult{State: "ok"}
-	if _, err := b.Handle(context.Background(), "c1", "paste"); err != nil {
+	if _, err := b.Handle(context.Background(), "c1", "https://cb?code=paste"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.calls[1].id; got != "the-id" {

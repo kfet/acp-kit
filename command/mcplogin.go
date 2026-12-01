@@ -158,9 +158,11 @@ func (b *Broker) startMCP(ctx context.Context, convID, server string) (*Outcome,
 	}
 	switch res.State {
 	case "needs_redirect":
+		e := pendingEntry{methodID: methodID, authID: res.ID, sessionID: sid, mcpServer: server}
 		b.mu.Lock()
-		b.pending[convID] = pendingEntry{methodID: methodID, authID: res.ID, sessionID: sid, mcpServer: server}
+		b.pending[convID] = e
 		b.mu.Unlock()
+		b.watchLogin(convID, e)
 		text := fmt.Sprintf("Open this URL and authorise access to the `%s` MCP server:\n\n%s\n\n"+
 			"Then paste here the URL of the page you land on — even if that page fails to load.\n", server, res.URL)
 		if res.Instructions != "" {

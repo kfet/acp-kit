@@ -110,7 +110,7 @@ func TestComplete_CancelledState(t *testing.T) {
 	b := New(f)
 	_, _ = b.Handle(context.Background(), "c1", "/login anthropic")
 	f.res = client.AuthResult{State: "cancelled"}
-	out, _ := b.Handle(context.Background(), "c1", "paste")
+	out, _ := b.Handle(context.Background(), "c1", "https://cb?code=paste")
 	if !strings.Contains(out.Text, "cancelled") {
 		t.Fatalf("got %q", out.Text)
 	}
@@ -122,7 +122,7 @@ func TestComplete_UnexpectedState(t *testing.T) {
 	b := New(f)
 	_, _ = b.Handle(context.Background(), "c1", "/login anthropic")
 	f.res = client.AuthResult{State: "weird"}
-	out, _ := b.Handle(context.Background(), "c1", "paste")
+	out, _ := b.Handle(context.Background(), "c1", "https://cb?code=paste")
 	if !strings.Contains(out.Text, "unexpected state") {
 		t.Fatalf("got %q", out.Text)
 	}

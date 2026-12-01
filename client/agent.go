@@ -999,6 +999,11 @@ func (a *AgentProc) AuthenticateSession(ctx context.Context, sessionID, methodID
 	if cancel {
 		authMeta["cancel"] = true
 	}
+	return a.authRPC(ctx, methodID, authMeta)
+}
+
+// authRPC sends one authenticate call carrying authMeta as _meta.auth.
+func (a *AgentProc) authRPC(ctx context.Context, methodID string, authMeta map[string]any) (AuthResult, error) {
 	params := map[string]any{
 		"methodId": methodID,
 		"_meta":    map[string]any{"auth": authMeta},
@@ -1012,6 +1017,24 @@ func (a *AgentProc) AuthenticateSession(ctx context.Context, sessionID, methodID
 		return AuthResult{}, err
 	}
 	return parseAuthResult(raw), nil
+}
+
+// WaitAuth blocks until the pending interactive login id ends by any
+// source — a pasted redirect, the agent's loopback callback, device-code
+// polling, a cancel or a timeout — and returns its final state ("ok" or
+// "cancelled") or the login's error. It sends _meta.auth.wait and never
+// feeds or cancels the flow; cancelling ctx just stops waiting.
+//
+// An agent without wait support treats the request as a new call 1 and
+// answers "needs_redirect" with a fresh id: callers must cancel that id
+// and treat waiting as unsupported. sessionID scopes session methods
+// ("mcp:<server>") as in AuthenticateSession.
+func (a *AgentProc) WaitAuth(ctx context.Context, sessionID, methodID, id string) (AuthResult, error) {
+	authMeta := map[string]any{"interactive": true, "id": id, "wait": true}
+	if sessionID != "" {
+		authMeta["sessionId"] = sessionID
+	}
+	return a.authRPC(ctx, methodID, authMeta)
 }
 
 // parseAuthResult extracts state/id/url/instructions from a raw authenticate
