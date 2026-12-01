@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-01
+
 ### Changed
 
 - command: the background login wait runs only when the agent announces `agentCapabilities._meta.auth.wait` (`AuthWaiter.SupportsAuthWait`), so other agents no longer get a false result or a second login.
