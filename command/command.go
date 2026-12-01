@@ -519,9 +519,10 @@ type Outcome struct {
 
 // Handle dispatches one user turn. Behaviour:
 //
-//  1. If the conversation has a pending login, treat non-command text
-//     that looks like a code or URL as the paste; other text goes to
-//     the agent (see notAPaste).
+//  1. If the conversation has a pending login, non-command text is the
+//     paste. When the agent announced _meta.auth.classify it decides
+//     whether the text is one; if not, the text goes to the agent as
+//     chat (see classify, notAPaste).
 //  2. Otherwise interpret !login [provider|cancel] (and the older
 //     !logins / !cancel-login spellings).
 //
@@ -545,8 +546,8 @@ func (b *Broker) Handle(ctx context.Context, convID, text string) (*Outcome, err
 		if hasSigil && (isCancelLoginBody(body) || isMCPCancelBody(body)) {
 			return b.cancel(ctx, convID, entry)
 		}
-		if !hasSigil && t != "" && !looksLikeAuthPaste(t) {
-			return b.notAPaste(convID, entry)
+		if c, ok := b.classifier(); ok && !hasSigil && t != "" {
+			return b.classify(ctx, c, convID, entry, t)
 		}
 		return b.complete(ctx, convID, entry, t)
 	}
@@ -847,19 +848,24 @@ func (b *Broker) complete(ctx context.Context, convID string, entry pendingEntry
 		return nil, nil
 	}
 	res, err := b.authenticate(ctx, entry, redirect, false)
+	return loginOutcome(entry, res, err), nil
+}
+
+// loginOutcome renders the result of a paste the agent accepted.
+func loginOutcome(entry pendingEntry, res client.AuthResult, err error) *Outcome {
 	if err != nil {
-		return &Outcome{Text: fmt.Sprintf("❌ Login failed: %v\n\nSend `%s` to try again.", err, entry.retryHint())}, nil
+		return &Outcome{Text: fmt.Sprintf("❌ Login failed: %v\n\nSend `%s` to try again.", err, entry.retryHint())}
 	}
 	switch res.State {
 	case "ok", "":
 		if entry.mcpServer != "" {
-			return &Outcome{Text: mcpAuthorised(entry.mcpServer)}, nil
+			return &Outcome{Text: mcpAuthorised(entry.mcpServer)}
 		}
-		return &Outcome{Text: fmt.Sprintf("✅ Authenticated (%s).", entry.methodID)}, nil
+		return &Outcome{Text: fmt.Sprintf("✅ Authenticated (%s).", entry.methodID)}
 	case "cancelled":
-		return &Outcome{Text: "Login cancelled."}, nil
+		return &Outcome{Text: "Login cancelled."}
 	default:
-		return &Outcome{Text: fmt.Sprintf("Login returned unexpected state: %q.", res.State)}, nil
+		return &Outcome{Text: fmt.Sprintf("Login returned unexpected state: %q.", res.State)}
 	}
 }
 

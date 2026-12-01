@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
 	"github.com/kfet/acp-kit/client"
 )
 
@@ -19,6 +20,11 @@ type waitAuth struct {
 	start   client.AuthResult // reply to call 1
 	release chan reply        // one WaitAuth result per release
 	waits   chan sessCall     // records each WaitAuth
+	noWait  bool              // agent did not announce _meta.auth.wait
+	// classify, when set, announces _meta.auth.classify and answers
+	// each ClassifyAuth.
+	classify func(text string) (client.AuthResult, error)
+	texts    []string // ClassifyAuth texts, in order
 }
 
 func newWaitAuth(id string) *waitAuth {
@@ -46,6 +52,14 @@ func (w *waitAuth) WaitAuth(_ context.Context, sid, methodID, id string) (client
 	w.waits <- sessCall{sid, call{method: methodID, id: id}}
 	r := <-w.release
 	return r.res, r.err
+}
+func (w *waitAuth) SupportsAuthWait() bool     { return !w.noWait }
+func (w *waitAuth) SupportsAuthClassify() bool { return w.classify != nil }
+func (w *waitAuth) ClassifyAuth(_ context.Context, sid, methodID, id, text string) (client.AuthResult, error) {
+	w.mu.Lock()
+	w.texts = append(w.texts, text)
+	w.mu.Unlock()
+	return w.classify(text)
 }
 func (w *waitAuth) snapshot() []sessCall {
 	w.mu.Lock()
@@ -228,24 +242,39 @@ func TestLoginWait_NotWatched(t *testing.T) {
 	b3.watchLogin("c1", pendingEntry{methodID: "m", authID: "x"})
 }
 
+func verdict(state string, err error) func(string) (client.AuthResult, error) {
+	return func(string) (client.AuthResult, error) { return client.AuthResult{State: state}, err }
+}
+
 func TestLoginWait_ProseDuringLogin(t *testing.T) {
-	// With a poster: forwarded plus a reminder.
+	// With a poster: forwarded plus a reminder that never echoes the text.
+	const secret = "sk-ant-not-a-paste-0123456789"
 	b, w, p := waitBroker(t, "auth-1")
+	w.classify = verdict("not_a_paste", nil)
 	startLogin(t, b, w)
-	out, err := b.Handle(context.Background(), "c1", "what is the weather")
+	out, err := b.Handle(context.Background(), "c1", secret)
 	if out != nil || err != nil {
 		t.Fatalf("prose not forwarded: %+v %v", out, err)
 	}
-	if s := recv(t, p); !strings.Contains(s, "still waiting") || !strings.Contains(s, "went to the agent") {
+	if s := recv(t, p); !strings.Contains(s, "still waiting") || !strings.Contains(s, "went to the agent") || strings.Contains(s, secret) {
 		t.Fatalf("reminder = %q", s)
 	}
 	if !b.HasPending("c1") {
 		t.Fatal("prose ended the login")
 	}
+	if len(w.texts) != 1 || w.texts[0] != secret {
+		t.Fatalf("classified %q", w.texts)
+	}
+	// A state the relay does not know is treated as not_a_paste.
+	w.classify = verdict("mystery", nil)
+	if out, _ := b.Handle(context.Background(), "c1", "hello"); out != nil || !b.HasPending("c1") {
+		t.Fatalf("unknown state: %+v", out)
+	}
+	recv(t, p)
 	// Without a poster: kept back, and the user is told.
-	f := newFake()
-	f.res = client.AuthResult{State: "needs_redirect", ID: "a"}
-	b2 := New(f)
+	w2 := newWaitAuth("a")
+	w2.classify = verdict("not_a_paste", nil)
+	b2 := New(w2)
 	_, _ = b2.Handle(context.Background(), "c1", "!login anthropic")
 	out, _ = b2.Handle(context.Background(), "c1", "hi there")
 	if out == nil || !strings.Contains(out.Text, "not sent") {
@@ -253,18 +282,79 @@ func TestLoginWait_ProseDuringLogin(t *testing.T) {
 	}
 }
 
-func TestLooksLikeAuthPaste(t *testing.T) {
-	for in, want := range map[string]bool{
-		"https://x/cb?code=1":      true,
-		"abc123def456ghi789#state": true,
-		"thanks":                   false,
-		"code=abc def":             true,
-		"hello there":              false,
-		"line one\nline two":       false,
-	} {
-		if got := looksLikeAuthPaste(in); got != want {
-			t.Errorf("%q = %v", in, got)
-		}
+func TestClassify_Outcomes(t *testing.T) {
+	// unknown_login: entry dropped, text forwarded, nothing posted.
+	b, w, p := waitBroker(t, "auth-1")
+	w.classify = verdict("unknown_login", nil)
+	startLogin(t, b, w)
+	if out, err := b.Handle(context.Background(), "c1", "hi"); out != nil || err != nil || b.HasPending("c1") {
+		t.Fatalf("unknown_login: %+v %v", out, err)
+	}
+	// A paste the agent accepts ends the login.
+	w.classify = verdict("ok", nil)
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "code#s"); out == nil || !strings.Contains(out.Text, "Authenticated") || b.HasPending("c1") {
+		t.Fatalf("ok: %+v", out)
+	}
+	// A transport failure keeps the login and does not echo the text.
+	w.classify = verdict("", errors.New("broken pipe"))
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "code#s"); out == nil || !strings.Contains(out.Text, "still waiting") || strings.Contains(out.Text, "code#s") || !b.HasPending("c1") {
+		t.Fatalf("transport: %+v", out)
+	}
+	b.claim("c1", pendingEntry{methodID: "oauth-anthropic", authID: "auth-1"})
+	// A paste that fails token exchange ends it with an error.
+	w.classify = verdict("", &acp.RequestError{Code: -32603, Message: "bad code"})
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "code#s"); out == nil || !strings.Contains(out.Text, "Login failed") || b.HasPending("c1") {
+		t.Fatalf("err: %+v", out)
+	}
+	// The waiter won the race: the result is not reported twice.
+	w.classify = func(string) (client.AuthResult, error) {
+		b.claimEntry(pendingEntry{methodID: "oauth-anthropic", authID: "auth-1"})
+		return client.AuthResult{State: "ok"}, nil
+	}
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "code#s"); out != nil {
+		t.Fatalf("raced: %+v", out)
+	}
+	// Commands still win over classification.
+	w.classify = verdict("ok", nil)
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "!login cancel"); out == nil || b.HasPending("c1") {
+		t.Fatalf("cancel: %+v", out)
+	}
+	select {
+	case s := <-p:
+		t.Fatalf("unexpected post %q", s)
+	default:
+	}
+	if len(w.texts) != 5 {
+		t.Fatalf("texts = %q", w.texts)
+	}
+}
+
+// Without _meta.auth.classify every message during a login is the paste.
+func TestClassify_OldAgentPastes(t *testing.T) {
+	b, w, _ := waitBroker(t, "auth-1")
+	startLogin(t, b, w)
+	if out, _ := b.Handle(context.Background(), "c1", "hello there"); out == nil || b.HasPending("c1") {
+		t.Fatalf("out = %+v", out)
+	}
+	if c := w.snapshot(); c[len(c)-1].redirect != "hello there" {
+		t.Fatalf("calls = %+v", c)
+	}
+}
+
+// Without _meta.auth.wait the broker never waits.
+func TestLoginWait_NotAnnounced(t *testing.T) {
+	b, w, _ := waitBroker(t, "auth-1")
+	w.noWait = true
+	_, _ = b.Handle(context.Background(), "c1", "!login anthropic")
+	select {
+	case <-w.waits:
+		t.Fatal("waited without the capability")
+	case <-time.After(30 * time.Millisecond):
 	}
 }
 

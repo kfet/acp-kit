@@ -174,3 +174,14 @@ func TestForkSessionErrors(t *testing.T) {
 		t.Fatalf("expected error")
 	}
 }
+
+func TestParseCapsAuth(t *testing.T) {
+	c := parseCaps(json.RawMessage(`{"agentCapabilities":{"_meta":{"auth":{"wait":true,"classify":true}}}}`))
+	if !c.AuthWait || !c.AuthClassify {
+		t.Fatalf("caps = %+v", c)
+	}
+	c = parseCaps(json.RawMessage(`{"agentCapabilities":{"_meta":{"auth":"bogus"}}}`))
+	if c.AuthWait || c.AuthClassify {
+		t.Fatalf("bogus caps = %+v", c)
+	}
+}

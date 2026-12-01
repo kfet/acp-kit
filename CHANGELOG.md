@@ -8,6 +8,15 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Changed
+
+- command: the background login wait runs only when the agent announces `agentCapabilities._meta.auth.wait` (`AuthWaiter.SupportsAuthWait`), so other agents no longer get a false result or a second login.
+- command: the agent, not the relay, decides whether a message during a login is a paste. With `_meta.auth.classify` (`AuthClassifier`, `client.ClassifyAuth`) every non-command message goes to the agent as a paste; `not_a_paste` or an unknown state forwards it as chat with a hint, `unknown_login` drops the login and forwards it. Without the capability every message is the paste. `looksLikeAuthPaste` is removed.
+
+### Added
+
+- client: `Caps.AuthWait`, `Caps.AuthClassify`, `SupportsAuthWait`, `SupportsAuthClassify`, `ClassifyAuth`.
+
 ## [0.52.4] - 2026-12-01
 
 ### Fixed

@@ -116,6 +116,14 @@ type Caps struct {
 	// tell "this agent will tell me about provider retries" from "this
 	// agent will simply go quiet".
 	Notices bool
+	// AuthWait reflects agentCapabilities._meta.auth.wait: the agent
+	// supports _meta.auth.wait (see WaitAuth). Without it a relay must
+	// not send a wait.
+	AuthWait bool
+	// AuthClassify reflects agentCapabilities._meta.auth.classify: the
+	// agent decides whether a message sent during a login is a paste
+	// (see ClassifyAuth).
+	AuthClassify bool
 }
 
 // SessionInfo is one entry from a session/list response.
@@ -412,6 +420,7 @@ func parseCaps(raw json.RawMessage) Caps {
 			exts = nil
 		}
 	}
+	authCap := parseAuthCap(exts)
 	return Caps{
 		LoadSession:          env.AgentCapabilities.LoadSession,
 		ListSessions:         env.AgentCapabilities.SessionCapabilities.List != nil,
@@ -427,6 +436,8 @@ func parseCaps(raw json.RawMessage) Caps {
 		SystemPromptOverride: override,
 		Extensions:           exts,
 		Notices:              parseNoticeCap(exts),
+		AuthWait:             authCap.Wait,
+		AuthClassify:         authCap.Classify,
 	}
 }
 
@@ -1035,6 +1046,40 @@ func (a *AgentProc) WaitAuth(ctx context.Context, sessionID, methodID, id string
 		authMeta["sessionId"] = sessionID
 	}
 	return a.authRPC(ctx, methodID, authMeta)
+}
+
+// SupportsAuthWait reports whether the agent announced _meta.auth.wait.
+func (a *AgentProc) SupportsAuthWait() bool { return a.Caps().AuthWait }
+
+// SupportsAuthClassify reports whether the agent announced
+// _meta.auth.classify.
+func (a *AgentProc) SupportsAuthClassify() bool { return a.Caps().AuthClassify }
+
+// ClassifyAuth sends text to the pending login id as a paste and lets
+// the agent decide whether it is one (_meta.auth.classify). Results:
+// state "not_a_paste" (login still pending), "unknown_login" (id unknown
+// or finished), otherwise the call-2 result ("ok", "cancelled") or the
+// login's error. Only send it to an agent that SupportsAuthClassify.
+func (a *AgentProc) ClassifyAuth(ctx context.Context, sessionID, methodID, id, text string) (AuthResult, error) {
+	authMeta := map[string]any{"interactive": true, "id": id, "redirect": text, "classify": true}
+	if sessionID != "" {
+		authMeta["sessionId"] = sessionID
+	}
+	return a.authRPC(ctx, methodID, authMeta)
+}
+
+// authCapMeta is agentCapabilities._meta.auth.
+type authCapMeta struct {
+	Wait     bool `json:"wait"`
+	Classify bool `json:"classify"`
+}
+
+func parseAuthCap(exts map[string]json.RawMessage) authCapMeta {
+	var c authCapMeta
+	if raw, ok := exts["auth"]; ok {
+		_ = json.Unmarshal(raw, &c)
+	}
+	return c
 }
 
 // parseAuthResult extracts state/id/url/instructions from a raw authenticate

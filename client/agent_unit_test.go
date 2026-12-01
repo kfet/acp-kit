@@ -117,10 +117,15 @@ func happyAgent(t *testing.T) func(ctx context.Context, method string, params js
 						SessionID string `json:"sessionId"`
 						ID        string `json:"id"`
 						Wait      bool   `json:"wait"`
+						Classify  bool   `json:"classify"`
+						Redirect  string `json:"redirect"`
 					} `json:"auth"`
 				} `json:"_meta"`
 			}
 			_ = json.Unmarshal(params, &req)
+			if a := req.Meta.Auth; a.Classify {
+				return map[string]any{"_meta": map[string]any{"auth": map[string]any{"state": "not_a_paste", "id": a.ID, "url": a.SessionID + "|" + a.Redirect}}}, nil
+			}
 			if a := req.Meta.Auth; a.Wait {
 				return map[string]any{"_meta": map[string]any{"auth": map[string]any{"state": "ok", "id": a.ID, "url": "wait:" + a.SessionID}}}, nil
 			}
@@ -252,6 +257,17 @@ func TestPipeAndDispatch(t *testing.T) {
 	}
 	if wres, err = a.WaitAuth(ctx, "", "oauth", "id-8"); err != nil || wres.ID != "id-8" || wres.URL != "wait:" {
 		t.Fatalf("WaitAuth unscoped = %#v, %v", wres, err)
+	}
+
+	cres, err := a.ClassifyAuth(ctx, "sess-A", "mcp:gh", "id-7", "hello")
+	if err != nil || cres.State != "not_a_paste" || cres.ID != "id-7" || cres.URL != "sess-A|hello" {
+		t.Fatalf("ClassifyAuth = %#v, %v", cres, err)
+	}
+	if cres, err = a.ClassifyAuth(ctx, "", "oauth", "id-6", "x"); err != nil || cres.URL != "|x" {
+		t.Fatalf("ClassifyAuth unscoped = %#v, %v", cres, err)
+	}
+	if a.SupportsAuthWait() || a.SupportsAuthClassify() {
+		t.Fatal("auth caps without announcement")
 	}
 
 	// Drive a server-initiated session/update to exercise dispatch + sinkFor.
