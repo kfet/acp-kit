@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.52.4] - 2026-12-01
+
 ### Fixed
 
 - command: a login that finishes out of band (device code, a browser on the agent host) no longer swallows the user's next message as a paste. With a Poster and an agent that supports `_meta.auth.wait` (new `client.AgentProc.WaitAuth`, optional `command.AuthWaiter`), the broker waits in the background, drops the pending login and posts "Signed in to <method>." or the error. An agent without wait support is detected and the stray login it starts is cancelled.
