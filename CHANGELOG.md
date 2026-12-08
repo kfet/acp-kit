@@ -8,6 +8,10 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Fixed
+
+- client: `TurnLiveness.Wrap` (and so `convo`'s turn clock) hid the wrapped sink's `NoticeSink`, so every notice — kit and stable ACP session notices — was dropped during a turn. The wrapper now forwards `OnNotice` when the sink has it.
+
 ## [0.54.0] - 2026-12-07
 
 ### Changed

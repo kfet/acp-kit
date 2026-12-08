@@ -236,9 +236,26 @@ func (l *TurnLiveness) Progress() {
 
 // Wrap returns a SessionUpdateSink that forwards every update to down and
 // resets the no-progress clock (Progress) on those that count as progress. Install the
-// result as the session's sink for the duration of the turn.
+// result as the session's sink for the duration of the turn. When down
+// is a NoticeSink the result is one too: notices pass straight through
+// and are not progress.
 func (l *TurnLiveness) Wrap(down SessionUpdateSink) SessionUpdateSink {
-	return &livenessSink{live: l, down: down}
+	s := &livenessSink{live: l, down: down}
+	if ns, ok := down.(NoticeSink); ok {
+		return &livenessNoticeSink{livenessSink: s, notices: ns}
+	}
+	return s
+}
+
+// livenessNoticeSink is livenessSink over a sink that takes notices.
+type livenessNoticeSink struct {
+	*livenessSink
+	notices NoticeSink
+}
+
+// OnNotice implements NoticeSink.
+func (s *livenessNoticeSink) OnNotice(ctx context.Context, n Notice) error {
+	return s.notices.OnNotice(ctx, n)
 }
 
 // livenessSink is the pass-through half of TurnLiveness.

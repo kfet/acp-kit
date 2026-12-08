@@ -358,3 +358,19 @@ func TestTurnLiveness_ProgressWithoutWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnLiveness_WrapKeepsNotices(t *testing.T) {
+	live, _, stop := StartTurnLiveness(context.Background(), TurnLivenessConfig{NoProgressTimeout: time.Hour})
+	defer stop()
+	rec := &noticeSink{}
+	ns, ok := live.Wrap(rec).(NoticeSink)
+	if !ok {
+		t.Fatal("wrapping a NoticeSink must keep OnNotice")
+	}
+	if err := ns.OnNotice(context.Background(), Notice{Text: "retry"}); err != nil || len(rec.notices) != 1 {
+		t.Fatalf("notices = %v, err %v", rec.notices, err)
+	}
+	if _, ok := live.Wrap(&plainSink{}).(NoticeSink); ok {
+		t.Fatal("a sink without OnNotice must not gain one")
+	}
+}
