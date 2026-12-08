@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-07
+
 ### Changed
 
 - deps: `github.com/coder/acp-go-sdk` v0.13.5 → v0.20.0 (ACP schema 1.32.0). The SDK now models the stable client system prompt, so the request-struct shim (`sysprompt_sdkshim.go`) is gone and the kit sends the SDK's own `NewSessionRequest`, `LoadSessionRequest`, `ResumeSessionRequest` and `UnstableForkSessionRequest`. `session/fork` now leaves out an empty `mcpServers` (optional in the schema).
