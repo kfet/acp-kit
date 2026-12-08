@@ -409,7 +409,7 @@ func (m *Manager) cwdFor(key string) (string, error) {
 	rel := filepath.Join("convs", key)
 	// key is a single validated path component, so this cannot escape StateDir;
 	// the os.Root handle provides defense-in-depth against future bugs.
-	if err := m.root.MkdirAll(rel, 0o755); err != nil {
+	if err := mkdirAll(m.root, rel); err != nil {
 		return "", fmt.Errorf("mkdir cwd: %w", err)
 	}
 	return filepath.Join(m.cfg.StateDir, rel), nil
@@ -454,4 +454,22 @@ func (m *Manager) tryResume(ctx context.Context, caps client.Caps, cwd string, s
 		return "", false
 	}
 	return sid, true
+}
+
+// mkdirAll is root.MkdirAll that tolerates a concurrent creator.
+// os.Root.MkdirAll fails with "file exists" when another goroutine
+// creates a missing parent between its check and its mkdir (two new
+// conversations at once); the retry finds that parent made. Each retry
+// gets one level further, so depth bounds the loop.
+func mkdirAll(root interface {
+	MkdirAll(string, fs.FileMode) error
+}, rel string) error {
+	err := root.MkdirAll(rel, 0o755)
+	for range strings.Count(filepath.ToSlash(rel), "/") + 1 {
+		if !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		err = root.MkdirAll(rel, 0o755)
+	}
+	return err
 }

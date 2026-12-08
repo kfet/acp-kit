@@ -8,6 +8,10 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Fixed
+
+- state: creating two conversation dirs at once could fail with "mkdirat convs: file exists" (`os.Root.MkdirAll` races on a missing parent). The create now retries.
+
 ## [0.54.1] - 2026-12-07
 
 ### Fixed
