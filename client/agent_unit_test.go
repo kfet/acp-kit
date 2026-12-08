@@ -492,19 +492,19 @@ func TestReadAndWriteTextFile(t *testing.T) {
 		t.Fatalf("read full: %q err=%v", resp.Content, err)
 	}
 	// Read with line/limit.
-	line, limit := 2, 2
+	line, limit := int64(2), int64(2)
 	resp, err = a.readTextFile(acp.ReadTextFileRequest{Path: abs, Line: &line, Limit: &limit})
 	if err != nil || resp.Content != "b\nc" {
 		t.Fatalf("read range: %q err=%v", resp.Content, err)
 	}
 	// Read past end-of-file.
-	bigLine := 100
+	bigLine := int64(100)
 	resp, err = a.readTextFile(acp.ReadTextFileRequest{Path: abs, Line: &bigLine})
 	if err != nil || resp.Content != "" {
 		t.Fatalf("read past EOF: %q err=%v", resp.Content, err)
 	}
 	// Limit larger than file → clamp.
-	bigLimit := 100
+	bigLimit := int64(100)
 	line = 1
 	resp, err = a.readTextFile(acp.ReadTextFileRequest{Path: abs, Line: &line, Limit: &bigLimit})
 	if err != nil {

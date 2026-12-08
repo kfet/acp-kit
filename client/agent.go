@@ -124,6 +124,12 @@ type Caps struct {
 	// agent decides whether a message sent during a login is a paste
 	// (see ClassifyAuth).
 	AuthClassify bool
+	// AuthStatus reflects agentCapabilities.auth.status: the agent
+	// answers auth/status and sends auth/status_update (see AuthStatus).
+	AuthStatus bool
+	// Logout reflects agentCapabilities.auth.logout: the agent
+	// implements the standard logout method (see Logout).
+	Logout bool
 }
 
 // SessionInfo is one entry from a session/list response.
@@ -141,16 +147,6 @@ type listSessionsRequest struct {
 
 type listSessionsResponse struct {
 	Sessions []SessionInfo `json:"sessions"`
-}
-
-// resumeSessionRequest mirrors the unstable RFD for session/resume.
-type resumeSessionRequest struct {
-	SessionId  string          `json:"sessionId"`
-	Cwd        string          `json:"cwd,omitempty"`
-	McpServers []acp.McpServer `json:"mcpServers,omitempty"`
-	Meta       map[string]any  `json:"_meta,omitempty"`
-	// SystemPrompt: SDK shim field, see sysprompt_sdkshim.go.
-	SystemPrompt *systemPromptParam `json:"systemPrompt,omitempty"`
 }
 
 // Config configures an AgentProc.
@@ -215,6 +211,11 @@ type Config struct {
 	// Logger receives supervision events (exit, respawn, session
 	// recovery). Nil means slog.Default().
 	Logger *slog.Logger
+	// OnAuthStatus, when set, is called with every auth status the agent
+	// reports: the answer to AuthStatus and each auth/status_update
+	// notification. Updates are delivered on the connection's read loop,
+	// so it must not block.
+	OnAuthStatus func(AuthStatus)
 }
 
 // AgentProc wraps a single stdio-connected ACP agent process and the ACP
@@ -267,6 +268,7 @@ type AgentProc struct {
 	curModel map[acp.SessionId]string
 
 	authMethods []AuthMethod // parsed from initialize response
+	authStatus  *AuthStatus  // last auth/status answer or update; nil until one arrives
 	agentInfo   AgentInfo    // parsed from initialize response
 
 	// stats holds what the agent reported per session: thinking
@@ -393,6 +395,10 @@ func parseCaps(raw json.RawMessage) Caps {
 				Image           bool `json:"image"`
 				Audio           bool `json:"audio"`
 			} `json:"promptCapabilities"`
+			Auth struct {
+				Status json.RawMessage `json:"status"`
+				Logout json.RawMessage `json:"logout"`
+			} `json:"auth"`
 			Meta map[string]json.RawMessage `json:"_meta"`
 		} `json:"agentCapabilities"`
 	}
@@ -438,6 +444,8 @@ func parseCaps(raw json.RawMessage) Caps {
 		Notices:              parseNoticeCap(exts),
 		AuthWait:             authCap.Wait,
 		AuthClassify:         authCap.Classify,
+		AuthStatus:           isJSONObject(env.AgentCapabilities.Auth.Status),
+		Logout:               isJSONObject(env.AgentCapabilities.Auth.Logout),
 	}
 }
 
@@ -488,12 +496,10 @@ func (a *AgentProc) NewSessionWithMeta(ctx context.Context, cwd string, sink Ses
 		return "", err
 	}
 	caps := a.Caps()
-	req := newSessionRequest{
-		NewSessionRequest: acp.NewSessionRequest{
-			Cwd:        cwd,
-			McpServers: a.cfg.mcpFor(cwd),
-			Meta:       withLegacySystemPrompt(caps, base, systemPromptBlocks),
-		},
+	req := acp.NewSessionRequest{
+		Cwd:          cwd,
+		McpServers:   a.cfg.mcpFor(cwd),
+		Meta:         mustMeta(withLegacySystemPrompt(caps, base, systemPromptBlocks)),
 		SystemPrompt: stableSystemPrompt(caps, systemPromptBlocks),
 	}
 	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionNew, req)
@@ -760,11 +766,11 @@ func (a *AgentProc) ResumeSessionWithSystemPrompt(ctx context.Context, cwd strin
 	if err != nil {
 		return err
 	}
-	resp, err := rpc[sessionResponse](ctx, g, "session/resume", resumeSessionRequest{
-		SessionId:    string(sid),
+	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionResume, acp.ResumeSessionRequest{
+		SessionId:    sid,
 		Cwd:          cwd,
 		McpServers:   a.cfg.mcpFor(cwd),
-		Meta:         withOrigin(ctx, nil),
+		Meta:         mustMeta(withOrigin(ctx, nil)),
 		SystemPrompt: stableSystemPrompt(a.Caps(), systemPromptBlocks),
 	})
 	if err != nil {
@@ -783,15 +789,6 @@ func (a *AgentProc) ResumeSessionWithSystemPrompt(ctx context.Context, cwd strin
 // advertise sessionCapabilities.fork (or, with a fork point, fork._meta.at).
 // Callers should fall back to a fresh session.
 var ErrForkUnsupported = errors.New("acp agent: session/fork not supported")
-
-type forkSessionRequest struct {
-	SessionId  string          `json:"sessionId"`
-	Cwd        string          `json:"cwd"`
-	McpServers []acp.McpServer `json:"mcpServers"`
-	Meta       map[string]any  `json:"_meta,omitempty"`
-	// SystemPrompt: SDK shim field, see sysprompt_sdkshim.go.
-	SystemPrompt *systemPromptParam `json:"systemPrompt,omitempty"`
-}
 
 // ForkSession calls the unstable session/fork on parent and registers sink
 // for the returned child session exactly as NewSession/ResumeSession do:
@@ -815,12 +812,12 @@ func (a *AgentProc) ForkSession(ctx context.Context, cwd string, parent acp.Sess
 		return "", err
 	}
 	sys := a.systemPromptOf(parent)
-	req := forkSessionRequest{SessionId: string(wire), Cwd: cwd, McpServers: a.cfg.mcpFor(cwd), SystemPrompt: stableSystemPrompt(caps, sys)}
+	var meta map[string]any
 	if at != "" {
-		req.Meta = map[string]any{"at": at}
+		meta = map[string]any{"at": at}
 	}
-	req.Meta = withOrigin(ctx, req.Meta)
-	resp, err := rpc[sessionResponse](ctx, g, "session/fork", req)
+	req := acp.UnstableForkSessionRequest{SessionId: wire, Cwd: cwd, McpServers: a.cfg.mcpFor(cwd), SystemPrompt: stableSystemPrompt(caps, sys), Meta: mustMeta(withOrigin(ctx, meta))}
+	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionFork, req)
 	if err != nil {
 		return "", err
 	}
@@ -888,8 +885,9 @@ func promptTurn(ctx context.Context, p Prompter, sid acp.SessionId, prompt []acp
 
 // leafIDOf reads _meta.leafId from a prompt response. A missing or
 // non-string value gives "".
-func leafIDOf(meta map[string]any) string {
-	s, _ := meta["leafId"].(string)
+func leafIDOf(meta acp.Meta) string {
+	var s string
+	_ = meta.Get("leafId", &s)
 	return s
 }
 
@@ -916,7 +914,7 @@ func (a *AgentProc) PromptTurn(ctx context.Context, sid acp.SessionId, prompt []
 		resp, err := rpc[acp.PromptResponse](rctx, g, acp.AgentMethodSessionPrompt, acp.PromptRequest{
 			SessionId: wire,
 			Prompt:    prompt,
-			Meta:      withOrigin(ctx, nil),
+			Meta:      mustMeta(withOrigin(ctx, nil)),
 		})
 		ch <- result{resp, err}
 	}()
@@ -1157,9 +1155,13 @@ func (a *AgentProc) dispatch(ctx context.Context, method string, params json.Raw
 		return acp.WriteTextFileResponse{}, nil
 	default:
 		// Extension methods ("_"-prefixed) are the sanctioned escape hatch.
-		// We recognise the acp-kit notice notification; anything else is
+		// We recognise auth/status_update and the acp-kit notice; anything else is
 		// unknown to us, and the spec says to ignore unrecognized
 		// notifications rather than fail them.
+		if method == acp.ClientMethodAuthStatusUpdate {
+			a.handleAuthStatusUpdate(params)
+			return nil, nil
+		}
 		if method == NoticeMethod {
 			a.handleNotice(ctx, params)
 			return nil, nil
@@ -1203,6 +1205,10 @@ func (a *AgentProc) sessionUpdate(ctx context.Context, params acp.SessionNotific
 		return nil // session/load history replay during recovery
 	}
 	params.SessionId = sid
+	if n := params.Update.Notice; n != nil {
+		a.deliverNotice(ctx, stableNotice(sid, n))
+		return nil
+	}
 	a.noteUpdate(params.SessionId, params.Update)
 	if s := a.sinkFor(params.SessionId); s != nil {
 		return s.OnUpdate(ctx, params)
@@ -1224,14 +1230,11 @@ func (a *AgentProc) readTextFile(params acp.ReadTextFileRequest) (acp.ReadTextFi
 		lines := strings.Split(content, "\n")
 		start := 0
 		if params.Line != nil && *params.Line > 0 {
-			start = *params.Line - 1
-			if start > len(lines) {
-				start = len(lines)
-			}
+			start = int(min(*params.Line-1, int64(len(lines))))
 		}
 		end := len(lines)
-		if params.Limit != nil && *params.Limit > 0 && start+*params.Limit < end {
-			end = start + *params.Limit
+		if params.Limit != nil && *params.Limit > 0 && *params.Limit < int64(end-start) {
+			end = start + int(*params.Limit)
 		}
 		content = strings.Join(lines[start:end], "\n")
 	}

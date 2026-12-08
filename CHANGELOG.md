@@ -8,6 +8,29 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Changed
+
+- deps: `github.com/coder/acp-go-sdk` v0.13.5 → v0.20.0 (ACP schema 1.32.0). The SDK now models the stable client system prompt, so the request-struct shim (`sysprompt_sdkshim.go`) is gone and the kit sends the SDK's own `NewSessionRequest`, `LoadSessionRequest`, `ResumeSessionRequest` and `UnstableForkSessionRequest`. `session/fork` now leaves out an empty `mcpServers` (optional in the schema).
+- client: a `Config.ClientMeta` value that does not encode as JSON now fails initialize with an error naming `client _meta` (the SDK's `_meta` is raw JSON now).
+- client: `ReadOnlyPermissions` also checks the tool call's stable `name` (ACP tool-call names, stabilized 2026-09-17), not just its title.
+
+### Added
+
+- client: authentication status (ACP `auth/status`, stabilized 2026-12-07). `Caps.AuthStatus`, `SupportsAuthStatus`, `AuthStatus(ctx)`, `LastAuthStatus`, `Config.OnAuthStatus`; `auth/status_update` notifications are recorded and passed to the callback. Types `AuthStatus`, `AuthState`, `AuthAccount`, `ErrAuthStatusUnsupported`.
+- client: the standard `logout` method: `Caps.Logout`, `Logout(ctx)`, `ErrLogoutUnsupported`.
+- client: stable session notices (stabilized 2026-10-09). The kit advertises `clientCapabilities.session.notices` and hands each `notice` session update to the session's `NoticeSink` (Kind `NoticeKindSession`, Level = severity, Text = title — description). They never reach `OnUpdate`, so relays that already implement `NoticeSink` show them with no change. A sink without `NoticeSink` drops them.
+- command: optional `AuthStatuser` (implemented by `*client.AgentProc`). `Broker.LoginNeeded(ctx)` tells a relay before it creates a session that the user must sign in, with the `OfferLogin` text; `!status` shows a "signed in" line.
+
+### Not adopted (ACP updates reviewed 2026-12-07)
+
+- ACP v2 (Preview): the SDK and every agent the relays drive speak v1; revisit when v2 is stable and the SDK ships it.
+- Subagent sessions, plan operations, session compaction: opt-in v1 capabilities. Relays render only the parent session and legacy `plan` checklists; without the opt-in agents keep sending what relays already render. See BACKLOG.
+- Terminal authentication: a chat relay has no terminal to run the agent's login UI in; relays keep the `_meta.auth` interactive login.
+- Elicitation, boolean config options and the `speed` category: need chat UI (forms, toggles) the relays do not have yet. Not advertised. See BACKLOG.
+- `$/cancel_request`: handled by the SDK connection; `session/cancel` stays the kit's turn-cancel path.
+- `session/delete`, `additionalDirectories`: no relay flow deletes agent sessions or needs extra roots.
+- Already supported before this release: client system prompts, `session/close`, `usage_update`, model config category, `messageId` (passes through to sinks).
+
 ## [0.53.0] - 2026-12-01
 
 ### Changed

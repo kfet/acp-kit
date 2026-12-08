@@ -103,7 +103,7 @@ func (a *AgentProc) noteUpdate(sid acp.SessionId, u acp.SessionUpdate) {
 	}
 	if uu := u.UsageUpdate; uu != nil {
 		st := a.stats[sid]
-		st.ContextUsed, st.ContextSize = uu.Used, uu.Size
+		st.ContextUsed, st.ContextSize = int(uu.Used), int(uu.Size)
 		if uu.Cost != nil {
 			st.Cost = &Cost{Amount: uu.Cost.Amount, Currency: uu.Cost.Currency}
 		}

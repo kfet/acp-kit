@@ -3,7 +3,7 @@ module github.com/kfet/acp-kit
 go 1.25.0
 
 require (
-	github.com/coder/acp-go-sdk v0.13.5
+	github.com/coder/acp-go-sdk v0.20.0
 	github.com/kfet/distkit v0.1.10
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )

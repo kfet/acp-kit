@@ -85,11 +85,31 @@ func (a *AgentProc) handleNotice(ctx context.Context, params json.RawMessage) {
 		return
 	}
 	n.SessionId = sid
-	sink, ok := a.sinkFor(n.SessionId).(NoticeSink)
-	if !ok {
-		return
+	a.deliverNotice(ctx, n)
+}
+
+// deliverNotice hands n to its session's sink if that sink implements
+// NoticeSink. n.SessionId is already the caller-facing id.
+func (a *AgentProc) deliverNotice(ctx context.Context, n Notice) {
+	if sink, ok := a.sinkFor(n.SessionId).(NoticeSink); ok {
+		_ = sink.OnNotice(ctx, n)
 	}
-	_ = sink.OnNotice(ctx, n)
+}
+
+// NoticeKindSession is the Notice.Kind of a stable ACP `notice` session
+// update (stabilized 2026-10-09). The kit advertises
+// clientCapabilities.session.notices and routes these to the same
+// NoticeSink as the acp-kit extension, so relays need no second path.
+const NoticeKindSession = "session_notice"
+
+// stableNotice maps a stable `notice` session update onto Notice: severity
+// becomes Level, and Text is the title, plus " — description" when set.
+func stableNotice(sid acp.SessionId, u *acp.SessionUpdateNotice) Notice {
+	text := u.Title
+	if u.Description != nil && *u.Description != "" {
+		text += " — " + *u.Description
+	}
+	return Notice{SessionId: sid, Level: string(u.Severity), Kind: NoticeKindSession, Text: text}
 }
 
 // parseNoticeCap reads the agentCapabilities._meta entry for the acp-kit

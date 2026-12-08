@@ -208,6 +208,7 @@ func (b *Broker) StatusContext(ctx context.Context, convID string) (string, erro
 	if st.LastActivity != "" {
 		fmt.Fprintf(&sb, "- last activity: %s ago\n", st.LastActivity)
 	}
+	sb.WriteString(b.signedInLine(ctx))
 	fmt.Fprintf(&sb, "- models available: %d\n", st.ModelsAvailable)
 	if ri.Version != "" {
 		fmt.Fprintf(&sb, "- relay: `%s`\n", ri.Version)

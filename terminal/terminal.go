@@ -73,9 +73,9 @@ type State struct {
 	mu sync.Mutex
 	// pendingBash maps a toolCallID to the terminalId of an in-flight
 	// foreground command.
-	pendingBash map[string]string
+	pendingBash map[string]acp.TerminalId
 	// background maps a commandID to its terminalId.
-	background map[string]string
+	background map[string]acp.TerminalId
 }
 
 // NewState returns a State that permits up to [DefaultMaxBackground]
@@ -92,8 +92,8 @@ func NewStateWithLimit(limit int) *State {
 	}
 	return &State{
 		maxBackground: limit,
-		pendingBash:   make(map[string]string),
-		background:    make(map[string]string),
+		pendingBash:   make(map[string]acp.TerminalId),
+		background:    make(map[string]acp.TerminalId),
 	}
 }
 
@@ -113,12 +113,12 @@ func (s *State) TakePending(toolCallID string) bool {
 
 // embedInToolCall sends a tool_call update that embeds a terminal in the tool
 // call UI. Delivery failures are non-fatal and ignored.
-func embedInToolCall(conn Conn, sessionID, toolCallID, terminalID string) {
+func embedInToolCall(conn Conn, sessionID, toolCallID string, terminalID acp.TerminalId) {
 	_ = conn.SessionUpdate(context.Background(), acp.SessionNotification{
 		SessionId: acp.SessionId(sessionID),
 		Update: acp.UpdateToolCall(
 			acp.ToolCallId(toolCallID),
-			acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolTerminalRef(terminalID)}),
+			acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolTerminalRef(string(terminalID))}),
 		),
 	})
 }
@@ -128,7 +128,7 @@ func embedInToolCall(conn Conn, sessionID, toolCallID, terminalID string) {
 // exit. A timeout > 0 kills the command after that many seconds and returns a
 // *[TimeoutError]. If ctx is cancelled, Exec returns [ErrAborted].
 func (s *State) Exec(ctx context.Context, conn Conn, sessionID, toolCallID, command, cwd string, timeout int) (*ExecResult, error) {
-	outputByteLimit := DefaultMaxBytes
+	outputByteLimit := int64(DefaultMaxBytes)
 	terminal, err := conn.CreateTerminal(ctx, acp.CreateTerminalRequest{
 		SessionId:       acp.SessionId(sessionID),
 		Command:         command,
@@ -189,7 +189,7 @@ func (s *State) Exec(ctx context.Context, conn Conn, sessionID, toolCallID, comm
 		return nil, &TimeoutError{Seconds: timeout}
 	}
 
-	return &ExecResult{ExitCode: exitResult.ExitCode, Output: output.Output}, nil
+	return &ExecResult{ExitCode: intPtr(exitResult.ExitCode), Output: output.Output}, nil
 }
 
 // StartBackground starts command as a background terminal, embeds it in the
@@ -203,7 +203,7 @@ func (s *State) StartBackground(ctx context.Context, conn Conn, sessionID, comma
 		return "", fmt.Errorf("maximum of %d background commands reached. Kill an existing one with bash_kill first", s.maxBackground)
 	}
 
-	outputByteLimit := DefaultMaxBytes
+	outputByteLimit := int64(DefaultMaxBytes)
 	terminal, err := conn.CreateTerminal(ctx, acp.CreateTerminalRequest{
 		SessionId:       acp.SessionId(sessionID),
 		Command:         command,
@@ -214,12 +214,12 @@ func (s *State) StartBackground(ctx context.Context, conn Conn, sessionID, comma
 		return "", fmt.Errorf("create terminal: %w", err)
 	}
 
-	cmdID := terminal.TerminalId
+	cmdID := string(terminal.TerminalId)
 	s.mu.Lock()
-	s.background[cmdID] = cmdID
-	s.pendingBash[toolCallID] = cmdID
+	s.background[cmdID] = terminal.TerminalId
+	s.pendingBash[toolCallID] = terminal.TerminalId
 	s.mu.Unlock()
-	embedInToolCall(conn, sessionID, toolCallID, cmdID)
+	embedInToolCall(conn, sessionID, toolCallID, terminal.TerminalId)
 	return cmdID, nil
 }
 
@@ -241,7 +241,7 @@ func (s *State) BackgroundOutput(ctx context.Context, conn Conn, sessionID, comm
 	}
 	isRunning = result.ExitStatus == nil
 	if result.ExitStatus != nil {
-		exitCode = result.ExitStatus.ExitCode
+		exitCode = intPtr(result.ExitStatus.ExitCode)
 	}
 	return result.Output, isRunning, exitCode, nil
 }
@@ -266,7 +266,7 @@ func (s *State) KillBackground(ctx context.Context, conn Conn, sessionID, comman
 	s.mu.Unlock()
 
 	if result.ExitStatus != nil {
-		exitCode = result.ExitStatus.ExitCode
+		exitCode = intPtr(result.ExitStatus.ExitCode)
 	}
 	return result.Output, exitCode, nil
 }
@@ -276,11 +276,11 @@ func (s *State) KillBackground(ctx context.Context, conn Conn, sessionID, comman
 // cancelled before the foreground command finished.
 func (s *State) CleanupPending(ctx context.Context, conn Conn, sessionID string) {
 	s.mu.Lock()
-	pending := make(map[string]string, len(s.pendingBash))
+	pending := make(map[string]acp.TerminalId, len(s.pendingBash))
 	for k, v := range s.pendingBash {
 		pending[k] = v
 	}
-	s.pendingBash = make(map[string]string)
+	s.pendingBash = make(map[string]acp.TerminalId)
 	s.mu.Unlock()
 
 	sid := acp.SessionId(sessionID)
@@ -293,11 +293,11 @@ func (s *State) CleanupPending(ctx context.Context, conn Conn, sessionID string)
 // CleanupBackground kills and releases all background terminals.
 func (s *State) CleanupBackground(ctx context.Context, conn Conn, sessionID string) {
 	s.mu.Lock()
-	terminals := make(map[string]string, len(s.background))
+	terminals := make(map[string]acp.TerminalId, len(s.background))
 	for k, v := range s.background {
 		terminals[k] = v
 	}
-	s.background = make(map[string]string)
+	s.background = make(map[string]acp.TerminalId)
 	s.mu.Unlock()
 
 	sid := acp.SessionId(sessionID)
@@ -305,4 +305,14 @@ func (s *State) CleanupBackground(ctx context.Context, conn Conn, sessionID stri
 		conn.KillTerminal(ctx, acp.KillTerminalRequest{SessionId: sid, TerminalId: termID})
 		conn.ReleaseTerminal(ctx, acp.ReleaseTerminalRequest{SessionId: sid, TerminalId: termID})
 	}
+}
+
+// intPtr narrows an ACP exit code to the *int ExecResult exposes. Exit
+// codes the kit's consumers see (POSIX hosts) fit in an int.
+func intPtr(p *int64) *int {
+	if p == nil {
+		return nil
+	}
+	v := int(*p)
+	return &v
 }

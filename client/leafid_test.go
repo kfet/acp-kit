@@ -42,7 +42,7 @@ func TestLeafIDOf(t *testing.T) {
 		{map[string]any{"leafId": 3}, ""},
 		{map[string]any{"leafId": "x"}, "x"},
 	} {
-		if got := leafIDOf(c.meta); got != c.want {
+		if got := leafIDOf(mustMeta(c.meta)); got != c.want {
 			t.Errorf("leafIDOf(%v) = %q, want %q", c.meta, got, c.want)
 		}
 	}

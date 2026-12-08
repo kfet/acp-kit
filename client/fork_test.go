@@ -101,7 +101,7 @@ func TestForkSession(t *testing.T) {
 	f.mu.Lock()
 	got := f.forks
 	f.mu.Unlock()
-	if got[0]["sessionId"] != "parent" || got[0]["cwd"] != "/cwd" || got[0]["mcpServers"] == nil {
+	if got[0]["sessionId"] != "parent" || got[0]["cwd"] != "/cwd" {
 		t.Fatalf("fork req %v", got[0])
 	}
 	if m, _ := got[0]["_meta"].(map[string]any); m["at"] != "e42" {

@@ -29,3 +29,22 @@ that updates.
   (holding p.mu, up to redirGiveUp=30s), an agent closing stdin is not
   noticed, so the redirector lingers until the agent's terminate grace
   kills it. Found by interop/TestHostRestart; harmless but slow.
+
+## ACP features not yet surfaced by the relays (reviewed 2026-12-07)
+
+- Plan operations (`clientCapabilities.plan`): opting in means sinks must
+  render `plan_update` (checklist or Markdown, keyed by `planId`) and
+  `plan_removed`. Until the relays do, the kit does not advertise it and
+  agents keep sending legacy `plan` checklists.
+- Subagent sessions (`clientCapabilities.subagents`): child-session
+  updates arrive under a sessionId the kit does not track and are dropped.
+  Needs routing child ids to the parent's sink and a rendering for
+  `subagent_update` / `session_message`.
+- Session compaction (`clientCapabilities.session.compaction`): could show
+  "context compacted" with the retained summary in the status line.
+- Elicitation (form/url): needs a chat form flow; URL mode could reuse the
+  login URL path.
+- Boolean config options + `speed` category: `SetConfigOption` takes a
+  string value; a `!fast` toggle needs a boolean setter and the
+  `session.configOptions.boolean` opt-in.
+

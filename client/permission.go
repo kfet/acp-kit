@@ -28,14 +28,15 @@ func DenyAllPermissions(_ context.Context, req acp.RequestPermissionRequest) acp
 }
 
 // ReadOnlyPermissions allows read-like tool calls and rejects everything else.
-// Heuristic: if the tool call title contains a write/exec-shaped verb
+// Heuristic: if the tool call title (or its stable name) contains a write/exec-shaped verb
 // (write, edit, bash, exec, run, delete, rm), the request is rejected;
 // otherwise it is allowed.
 func ReadOnlyPermissions(_ context.Context, req acp.RequestPermissionRequest) acp.RequestPermissionResponse {
-	title := ""
-	if req.ToolCall.Title != nil {
-		title = strings.ToLower(*req.ToolCall.Title)
-	}
+	// The stable tool-call name (when the agent sends one) is checked
+	// along with the human-readable title.
+	t, _ := req.ToolCall.Title.Value()
+	n, _ := req.ToolCall.Name.Value()
+	title := strings.ToLower(t + " " + n)
 	for _, w := range []string{"write", "edit", "bash", "exec", "run", "delete", "rm "} {
 		if strings.Contains(title, w) {
 			return pickPermission(req, "reject")

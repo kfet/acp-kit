@@ -244,12 +244,21 @@ func (a *AgentProc) attach(ctx context.Context, cmd *exec.Cmd, tail *stderrTail,
 	for k, v := range a.cfg.ClientMeta {
 		clientMeta[k] = v
 	}
+	// ClientMeta is consumer-supplied, so a value that does not encode is
+	// an error here, not a panic.
+	initMeta, err := acp.NewMeta(clientMeta)
+	if err != nil {
+		return g, fmt.Errorf("acp initialize: client _meta: %w", err)
+	}
 	initParams := acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		ClientCapabilities: acp.ClientCapabilities{
 			Fs:       acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
 			Terminal: false,
-			Meta:     clientMeta,
+			Meta:     initMeta,
+			// Stable session notices: delivered to a NoticeSink, never
+			// to OnUpdate (see stableNotice).
+			Session: &acp.ClientSessionCapabilities{Notices: &acp.NoticeCapabilities{}},
 		},
 	}
 	// A raw response, so the unstable sessionCapabilities sub-object
@@ -270,6 +279,7 @@ func (a *AgentProc) attach(ctx context.Context, cmd *exec.Cmd, tail *stderrTail,
 	a.genCh = make(chan struct{})
 	a.caps = parseCaps(raw)
 	a.authMethods = parseAuthMethods(raw)
+	a.authStatus = nil
 	a.agentInfo = parseAgentInfo(raw)
 	return g, nil
 }
@@ -655,8 +665,8 @@ func (a *AgentProc) recoverSession(ctx context.Context, g *gen, sid acp.SessionI
 	sp := stableSystemPrompt(caps, rec.sys)
 	log := a.logger().With("session", sid, "wire", rec.wire)
 	if caps.ResumeSession {
-		resp, err := rpc[sessionResponse](ctx, g, "session/resume", resumeSessionRequest{
-			SessionId: string(rec.wire), Cwd: rec.cwd, McpServers: mcp, Meta: originOnly(rec.meta),
+		resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionResume, acp.ResumeSessionRequest{
+			SessionId: rec.wire, Cwd: rec.cwd, McpServers: mcp, Meta: mustMeta(originOnly(rec.meta)),
 			SystemPrompt: sp,
 		})
 		if err == nil {
@@ -671,10 +681,8 @@ func (a *AgentProc) recoverSession(ctx context.Context, g *gen, sid acp.SessionI
 	}
 	if caps.LoadSession {
 		a.setMuted(rec.wire, true)
-		resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionLoad, loadSessionRequest{
-			LoadSessionRequest: acp.LoadSessionRequest{
-				SessionId: rec.wire, Cwd: rec.cwd, McpServers: mcp, Meta: originOnly(rec.meta),
-			},
+		resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionLoad, acp.LoadSessionRequest{
+			SessionId: rec.wire, Cwd: rec.cwd, McpServers: mcp, Meta: mustMeta(originOnly(rec.meta)),
 			SystemPrompt: sp,
 		})
 		a.setMuted(rec.wire, false)
@@ -688,10 +696,8 @@ func (a *AgentProc) recoverSession(ctx context.Context, g *gen, sid acp.SessionI
 		}
 		log.Warn("acp agent: session/load after respawn failed", "err", err)
 	}
-	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionNew, newSessionRequest{
-		NewSessionRequest: acp.NewSessionRequest{
-			Cwd: rec.cwd, McpServers: mcp, Meta: withLegacySystemPrompt(caps, rec.meta, rec.sys),
-		},
+	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionNew, acp.NewSessionRequest{
+		Cwd: rec.cwd, McpServers: mcp, Meta: mustMeta(withLegacySystemPrompt(caps, rec.meta, rec.sys)),
 		SystemPrompt: sp,
 	})
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 func mkReq(title string, opts ...acp.PermissionOption) acp.RequestPermissionRequest {
 	req := acp.RequestPermissionRequest{Options: opts}
 	if title != "" {
-		req.ToolCall.Title = &title
+		req.ToolCall.Title = acp.PatchSet(title)
 	}
 	return req
 }
@@ -81,5 +81,13 @@ func TestPickPermission_EmptyOptionsReturnsEmpty(t *testing.T) {
 	got := pickPermission(mkReq(""), "allow")
 	if selectedID(got) != "" {
 		t.Fatalf("got %q want empty", selectedID(got))
+	}
+}
+
+func TestReadOnlyPermissionsChecksToolName(t *testing.T) {
+	req := mkReq("Do something", acp.PermissionOption{OptionId: "a", Kind: acp.PermissionOptionKindAllowOnce}, acp.PermissionOption{OptionId: "r", Kind: acp.PermissionOptionKindRejectOnce})
+	req.ToolCall.Name = acp.PatchSet("bash")
+	if got := ReadOnlyPermissions(context.Background(), req); got.Outcome.Selected == nil || got.Outcome.Selected.OptionId != "r" {
+		t.Fatalf("got %+v", got.Outcome)
 	}
 }

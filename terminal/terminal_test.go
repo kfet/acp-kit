@@ -41,14 +41,14 @@ func (c *fakeConn) CreateTerminal(_ context.Context, p acp.CreateTerminalRequest
 
 func (c *fakeConn) KillTerminal(_ context.Context, p acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
 	c.mu.Lock()
-	c.killed = append(c.killed, p.TerminalId)
+	c.killed = append(c.killed, string(p.TerminalId))
 	c.mu.Unlock()
 	return acp.KillTerminalResponse{}, nil
 }
 
 func (c *fakeConn) ReleaseTerminal(_ context.Context, p acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) {
 	c.mu.Lock()
-	c.released = append(c.released, p.TerminalId)
+	c.released = append(c.released, string(p.TerminalId))
 	c.mu.Unlock()
 	return acp.ReleaseTerminalResponse{}, nil
 }
@@ -67,7 +67,7 @@ func (c *fakeConn) WaitForTerminalExit(ctx context.Context, p acp.WaitForTermina
 	return acp.WaitForTerminalExitResponse{}, nil
 }
 
-func intp(n int) *int { return &n }
+func intp(n int64) *int64 { return &n }
 
 func TestNewStateWithLimit(t *testing.T) {
 	if got := NewState().maxBackground; got != DefaultMaxBackground {
@@ -359,5 +359,11 @@ func TestCleanupBackground(t *testing.T) {
 	s.mu.Unlock()
 	if n != 0 {
 		t.Errorf("background not cleared: %d", n)
+	}
+}
+
+func TestIntPtrNil(t *testing.T) {
+	if intPtr(nil) != nil {
+		t.Fatal("nil in, nil out")
 	}
 }

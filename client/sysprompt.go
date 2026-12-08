@@ -18,6 +18,9 @@ package client
 // removed in the release after the one that introduced the stable path.
 
 import (
+	"bytes"
+	"encoding/json"
+
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -53,16 +56,16 @@ const legacySystemPromptKey = "session.systemPrompt"
 // systemPromptModeAppend is the only mode acp-kit sends. Every agent that
 // advertises the capability must support it; override is opt-in and
 // reported via Caps.SystemPromptOverride for consumers that need to know.
-const systemPromptModeAppend = "append"
+const systemPromptModeAppend = acp.SystemPromptModeAppend
 
 // stableSystemPrompt returns params.systemPrompt for blocks: non-nil only
 // when the agent advertised the stable capability and blocks is non-empty
 // (the spec forbids an empty content array).
-func stableSystemPrompt(c Caps, blocks []acp.ContentBlock) *systemPromptParam {
+func stableSystemPrompt(c Caps, blocks []acp.ContentBlock) *acp.SystemPrompt {
 	if c.SystemPromptVia != SystemPromptStable || len(blocks) == 0 {
 		return nil
 	}
-	return &systemPromptParam{Mode: systemPromptModeAppend, Content: blocks}
+	return &acp.SystemPrompt{Mode: systemPromptModeAppend, Content: blocks}
 }
 
 // withLegacySystemPrompt returns meta plus the deprecated
@@ -83,4 +86,36 @@ func withLegacySystemPrompt(c Caps, meta map[string]any, blocks []acp.ContentBlo
 	}
 	out[legacySystemPromptKey] = map[string]any{"blocks": blocks}
 	return out
+}
+
+// parseSystemPromptCap reads agentCapabilities.sessionCapabilities.systemPrompt
+// from a raw initialize response. present is true for a JSON object (absent,
+// null or any non-object value means unsupported); override is true when
+// its mode.override is an object too.
+func parseSystemPromptCap(raw json.RawMessage) (present, override bool) {
+	var env struct {
+		AgentCapabilities struct {
+			SessionCapabilities struct {
+				SystemPrompt json.RawMessage `json:"systemPrompt"`
+			} `json:"sessionCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	sp := env.AgentCapabilities.SessionCapabilities.SystemPrompt
+	if !isJSONObject(sp) {
+		return false, false
+	}
+	var c struct {
+		Mode struct {
+			Override json.RawMessage `json:"override"`
+		} `json:"mode"`
+	}
+	_ = json.Unmarshal(sp, &c)
+	return true, isJSONObject(c.Mode.Override)
+}
+
+// isJSONObject reports whether raw is a JSON object.
+func isJSONObject(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && raw[0] == '{'
 }

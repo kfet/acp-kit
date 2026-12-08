@@ -630,8 +630,12 @@ func TestFinishedAgentFailsEveryCall(t *testing.T) {
 	a.mu.Lock()
 	a.cur = &gen{done: done, err: ErrAgentClosed}
 	a.caps.CloseSession = true
+	a.caps.AuthStatus, a.caps.Logout = true, true
 	a.mu.Unlock()
+	_, asErr := a.AuthStatus(ctx)
 	errs := []error{
+		asErr,
+		a.Logout(ctx),
 		a.CloseSession(ctx, "s"),
 		a.SetModel(ctx, "s", "m"),
 		a.SetConfigOption(ctx, "s", "c", "v"),
