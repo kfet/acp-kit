@@ -87,7 +87,7 @@ func (a *AgentProc) noteConfig(sid acp.SessionId, opts []acp.SessionConfigOption
 // ignores a session with no sink (dropped or never registered), so a
 // late update cannot re-add an entry that DropSession removed.
 func (a *AgentProc) noteUpdate(sid acp.SessionId, u acp.SessionUpdate) {
-	if u.ConfigOptionUpdate == nil && u.UsageUpdate == nil {
+	if u.ConfigOptionUpdate == nil && u.UsageUpdate == nil && u.SessionInfoUpdate == nil {
 		return
 	}
 	a.mu.Lock()
@@ -100,6 +100,9 @@ func (a *AgentProc) noteUpdate(sid acp.SessionId, u acp.SessionUpdate) {
 		if ms := modelsFromConfigOptions(c.ConfigOptions); ms != nil && ms.current != "" {
 			a.curModel[sid] = ms.current
 		}
+	}
+	if si := u.SessionInfoUpdate; si != nil {
+		a.noteTitleLocked(sid, si.Title)
 	}
 	if uu := u.UsageUpdate; uu != nil {
 		st := a.stats[sid]

@@ -127,6 +127,7 @@ func newProc(ctx context.Context, cfg Config) *AgentProc {
 		ctx:      ctx,
 		sinks:    make(map[acp.SessionId]SessionUpdateSink),
 		stats:    make(map[acp.SessionId]SessionStats),
+		titles:   make(map[acp.SessionId]string),
 		curModel: make(map[acp.SessionId]string),
 		sess:     make(map[acp.SessionId]*sessRec),
 		alias:    make(map[acp.SessionId]acp.SessionId),

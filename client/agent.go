@@ -69,6 +69,10 @@ type Caps struct {
 	// CloseSession reflects agentCapabilities.sessionCapabilities.close:
 	// the agent implements the standard session/close RPC.
 	CloseSession bool
+	// SessionTitle reflects agentCapabilities.sessionCapabilities.title
+	// (an object, `{}` in v1): the agent implements session/set_title.
+	// Clients must not call SetTitle without it.
+	SessionTitle bool
 	// EmbeddedContext reflects
 	// agentCapabilities.promptCapabilities.embeddedContext: when true,
 	// the relay may emit ContentBlock::Resource (with TextResourceContents)
@@ -274,6 +278,9 @@ type AgentProc struct {
 	// stats holds what the agent reported per session: thinking
 	// level and usage. See SessionStats.
 	stats map[acp.SessionId]SessionStats
+	// titles holds each session's title as last reported by the agent
+	// (session_info_update) or stored by a successful SetTitle.
+	titles map[acp.SessionId]string
 
 	// availableCommands is the latest agent-advertised command catalog,
 	// snapshotted from session/update notifications. Nil until the agent
@@ -386,6 +393,7 @@ func parseCaps(raw json.RawMessage) Caps {
 				List   *json.RawMessage `json:"list"`
 				Resume *json.RawMessage `json:"resume"`
 				Close  *json.RawMessage `json:"close"`
+				Title  json.RawMessage  `json:"title"`
 				Fork   *struct {
 					Meta map[string]json.RawMessage `json:"_meta"`
 				} `json:"fork"`
@@ -434,6 +442,7 @@ func parseCaps(raw json.RawMessage) Caps {
 		ForkSession:          fork != nil,
 		ForkAt:               fork != nil && fork.Meta["at"] != nil,
 		CloseSession:         env.AgentCapabilities.SessionCapabilities.Close != nil,
+		SessionTitle:         isJSONObject(env.AgentCapabilities.SessionCapabilities.Title),
 		EmbeddedContext:      env.AgentCapabilities.PromptCapabilities.EmbeddedContext,
 		Image:                env.AgentCapabilities.PromptCapabilities.Image,
 		Audio:                env.AgentCapabilities.PromptCapabilities.Audio,
@@ -962,6 +971,7 @@ func (a *AgentProc) DropSession(sid acp.SessionId) {
 	a.untrackLocked(sid)
 	delete(a.sinks, sid)
 	delete(a.stats, sid)
+	delete(a.titles, sid)
 	delete(a.curModel, sid)
 	a.mu.Unlock()
 }
