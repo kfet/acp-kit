@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-11
+
 ### Added
 
 - client: `AgentProc.SetTitle(ctx, sid, title)` calls ACP `session/set_title` and returns the title the agent stored. It returns `ErrTitleUnsupported` without sending anything when the agent did not advertise `sessionCapabilities.title` (new `Caps.SessionTitle`).
