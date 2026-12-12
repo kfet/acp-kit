@@ -21,7 +21,6 @@ import (
 type Agent interface {
 	Caps() client.Caps
 	NewSession(ctx context.Context, cwd string, sink client.SessionUpdateSink, systemPromptBlocks []acp.ContentBlock) (acp.SessionId, error)
-	ListSessions(ctx context.Context, cwd string) ([]client.SessionInfo, error)
 	ResumeSession(ctx context.Context, cwd string, sid acp.SessionId, sink client.SessionUpdateSink) error
 	Cancel(ctx context.Context, sid acp.SessionId) error
 	DropSession(sid acp.SessionId)
@@ -168,7 +167,7 @@ func (m *Manager) GetOrCreate(ctx context.Context, key string, sink client.Sessi
 	var sid acp.SessionId
 	resumed := false
 	if !fresh {
-		sid, resumed = m.tryResume(ctx, caps, cwd, sink, sysBlocks)
+		sid, resumed = m.tryResume(ctx, key, caps, cwd, sink, sysBlocks)
 	}
 	if !resumed {
 		var nerr error
@@ -182,7 +181,9 @@ func (m *Manager) GetOrCreate(ctx context.Context, key string, sink client.Sessi
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if other, ok := m.byKey[key]; ok {
-		m.cfg.Agent.DropSession(sid)
+		if sid != other.SessionID { // both may have resumed the same saved id
+			m.cfg.Agent.DropSession(sid)
+		}
 		other.lastUsed = time.Now()
 		delete(m.fresh, key)
 		m.cfg.Agent.RebindSink(other.SessionID, sink)
@@ -190,6 +191,7 @@ func (m *Manager) GetOrCreate(ctx context.Context, key string, sink client.Sessi
 	}
 	m.byKey[key] = s
 	delete(m.fresh, key)
+	m.saveSessionID(key, sid)
 	if resumed {
 		kitlog.Debugf("state: resumed session %s for %s in %s", sid, key, cwd)
 	} else {
@@ -431,19 +433,65 @@ func validateKeyComponent(s string) error {
 	return nil
 }
 
-func (m *Manager) tryResume(ctx context.Context, caps client.Caps, cwd string, sink client.SessionUpdateSink, sysBlocks []acp.ContentBlock) (acp.SessionId, bool) {
-	if !caps.ListSessions || !caps.ResumeSession {
-		return "", false
+// sessionFile holds the ACP session id of a conversation, under the
+// conversation's own dir (<StateDir>/convs/<key>), not under its cwd: a
+// custom CwdFor may give many conversations one cwd, and the id must
+// stay bound to exactly one conversation. The id is an opaque string.
+const sessionFile = ".session"
+
+func sessionPath(key string) string { return filepath.Join("convs", key, sessionFile) }
+
+// savedSessionID returns the session id persisted for key, or "" if none.
+func (m *Manager) savedSessionID(key string) string {
+	if validateKeyComponent(key) != nil || m.root == nil {
+		return ""
 	}
-	sessions, err := m.cfg.Agent.ListSessions(ctx, cwd)
+	b, err := m.root.ReadFile(sessionPath(key))
 	if err != nil {
-		kitlog.Debugf("state: list sessions for %s: %v", cwd, err)
+		if !errors.Is(err, fs.ErrNotExist) {
+			kitlog.Debugf("state: read session id for %s: %v", key, err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// saveSessionID persists sid as the session of key (write-temp + rename).
+// Failure is logged only: the session works, it just will not resume
+// after a restart. Call with m.mu held.
+func (m *Manager) saveSessionID(key string, sid acp.SessionId) {
+	if validateKeyComponent(key) != nil || m.root == nil {
+		kitlog.Debugf("state: session id for %q not persisted: key is not a single path component", key)
+		return
+	}
+	if err := writeAtomic(m.root, sessionPath(key), []byte(sid)); err != nil {
+		kitlog.Debugf("state: persist session id for %s: %v", key, err)
+	}
+}
+
+func writeAtomic(root *os.Root, rel string, data []byte) error {
+	if err := mkdirAll(root, filepath.Dir(rel)); err != nil {
+		return err
+	}
+	tmp := rel + ".tmp"
+	if err := root.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return root.Rename(tmp, rel)
+}
+
+// tryResume resumes exactly the session id saved for key. It never picks
+// a session from the agent's list: many conversations may share a cwd,
+// so "newest in this cwd" can belong to another conversation.
+func (m *Manager) tryResume(ctx context.Context, key string, caps client.Caps, cwd string, sink client.SessionUpdateSink, sysBlocks []acp.ContentBlock) (acp.SessionId, bool) {
+	if !caps.ResumeSession {
 		return "", false
 	}
-	if len(sessions) == 0 {
+	sid := acp.SessionId(m.savedSessionID(key))
+	if sid == "" {
 		return "", false
 	}
-	sid := acp.SessionId(sessions[0].SessionId)
+	var err error
 	if r, ok := m.cfg.Agent.(SystemPromptResumer); ok && sysBlocks != nil {
 		err = r.ResumeSessionWithSystemPrompt(ctx, cwd, sid, sink, sysBlocks)
 	} else {

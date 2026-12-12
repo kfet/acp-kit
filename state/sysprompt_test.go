@@ -41,7 +41,7 @@ func resumable(via client.SystemPromptVia) client.Caps {
 
 // Stable cap: resume re-sends the prompt and needs no inline re-arming.
 func TestResumeStableResendsSystemPrompt(t *testing.T) {
-	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), listResp: []client.SessionInfo{{SessionId: "old"}}}}
+	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), seed: "old"}}
 	m := newManagerT(t, Config{Agent: ag, SystemPrompt: "sys"})
 	s, err := m.GetOrCreate(context.Background(), "k", stubSink{})
 	if err != nil {
@@ -61,7 +61,7 @@ func TestResumeStableResendsSystemPrompt(t *testing.T) {
 // Legacy cap: blocks are handed over too (the client decides the wire
 // form); still no inline re-arming.
 func TestResumeLegacyNoRearm(t *testing.T) {
-	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptLegacyMeta), listResp: []client.SessionInfo{{SessionId: "old"}}}}
+	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptLegacyMeta), seed: "old"}}
 	m := newManagerT(t, Config{Agent: ag, SystemPrompt: "sys"})
 	s, err := m.GetOrCreate(context.Background(), "k", stubSink{})
 	if err != nil {
@@ -74,7 +74,7 @@ func TestResumeLegacyNoRearm(t *testing.T) {
 
 // No prompt configured: the plain resume is used even by a resumer.
 func TestResumeNoPromptUsesPlainResume(t *testing.T) {
-	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), listResp: []client.SessionInfo{{SessionId: "old"}}}}
+	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), seed: "old"}}
 	m := newManagerT(t, Config{Agent: ag})
 	if _, err := m.GetOrCreate(context.Background(), "k", stubSink{}); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestResumeNoPromptUsesPlainResume(t *testing.T) {
 // Neither cap: the resumer is not asked to carry blocks, and the prompt
 // is re-armed inline.
 func TestResumeNeitherCapRearmsInline(t *testing.T) {
-	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptNone), listResp: []client.SessionInfo{{SessionId: "old"}}}}
+	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptNone), seed: "old"}}
 	m := newManagerT(t, Config{Agent: ag, SystemPrompt: "sys"})
 	s, err := m.GetOrCreate(context.Background(), "k", stubSink{})
 	if err != nil {
@@ -103,7 +103,7 @@ func TestResumeNeitherCapRearmsInline(t *testing.T) {
 
 // A failed resume falls back to a new session carrying the blocks.
 func TestResumeWithSystemPromptFailsFallsBackToNew(t *testing.T) {
-	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), listResp: []client.SessionInfo{{SessionId: "old"}}}, spErr: errors.New("nope")}
+	ag := &spAgent{fakeAgent: fakeAgent{caps: resumable(client.SystemPromptStable), seed: "old"}, spErr: errors.New("nope")}
 	m := newManagerT(t, Config{Agent: ag, SystemPrompt: "sys"})
 	s, err := m.GetOrCreate(context.Background(), "k", stubSink{})
 	if err != nil {

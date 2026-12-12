@@ -16,8 +16,8 @@ import (
 type fakeAgent struct {
 	mu        sync.Mutex
 	caps      client.Caps
-	listResp  []client.SessionInfo
-	listErr   error
+	seed      acp.SessionId // saved session id newManagerT seeds for keys "k" and "conv1"
+	resumed   []acp.SessionId
 	resumeErr error
 	newErr    error
 	cancelErr error
@@ -41,12 +41,13 @@ func (f *fakeAgent) NewSession(_ context.Context, _ string, _ client.SessionUpda
 	}
 	return f.newID, nil
 }
-func (f *fakeAgent) ListSessions(context.Context, string) ([]client.SessionInfo, error) {
-	return f.listResp, f.listErr
-}
-func (f *fakeAgent) ResumeSession(context.Context, string, acp.SessionId, client.SessionUpdateSink) error {
+func (f *fakeAgent) ResumeSession(_ context.Context, _ string, sid acp.SessionId, _ client.SessionUpdateSink) error {
+	f.mu.Lock()
+	f.resumed = append(f.resumed, sid)
+	f.mu.Unlock()
 	return f.resumeErr
 }
+func (f *fakeAgent) seedID() acp.SessionId { return f.seed }
 func (f *fakeAgent) Cancel(context.Context, acp.SessionId) error {
 	f.mu.Lock()
 	f.cancels++
@@ -78,7 +79,22 @@ func newManagerT(t *testing.T, cfg Config) *Manager {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
+	if sd, ok := cfg.Agent.(interface{ seedID() acp.SessionId }); ok && sd.seedID() != "" {
+		for _, k := range []string{"k", "conv1"} {
+			seedSession(t, cfg.StateDir, k, sd.seedID())
+		}
+	}
 	return m
+}
+
+func seedSession(t *testing.T, stateDir, key string, sid acp.SessionId) {
+	t.Helper()
+	if err := WriteMeta(stateDir, key, nil); err != nil { // creates the conv dir
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "convs", key, sessionFile), []byte(sid), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestNewValidatesConfig(t *testing.T) {
@@ -132,8 +148,8 @@ func TestSystemPromptInlineFallbackAndProvider(t *testing.T) {
 
 func TestResumeHappyAndRearmForNonCapAgent(t *testing.T) {
 	ag := &fakeAgent{
-		caps:     client.Caps{ListSessions: true, ResumeSession: true},
-		listResp: []client.SessionInfo{{SessionId: "existing-1"}},
+		caps: client.Caps{ListSessions: true, ResumeSession: true},
+		seed: "existing-1",
 	}
 	m := newManagerT(t, Config{Agent: ag, SystemPrompt: "sys"})
 	s, err := m.GetOrCreate(context.Background(), "conv1", stubSink{})
@@ -149,18 +165,17 @@ func TestResumeHappyAndRearmForNonCapAgent(t *testing.T) {
 	}
 }
 
-func TestResumeListErrorFallsBackToNew(t *testing.T) {
+func TestResumeWithoutSavedIDCreatesNew(t *testing.T) {
 	ag := &fakeAgent{
-		caps:    client.Caps{ListSessions: true, ResumeSession: true},
-		listErr: errors.New("list boom"),
+		caps: client.Caps{ListSessions: true, ResumeSession: true},
 	}
 	m := newManagerT(t, Config{Agent: ag})
 	s, err := m.GetOrCreate(context.Background(), "conv1", stubSink{})
 	if err != nil {
 		t.Fatalf("GetOrCreate: %v", err)
 	}
-	if s.SessionID != "sess-1" {
-		t.Fatalf("expected fresh sess-1, got %q", s.SessionID)
+	if s.SessionID != "sess-1" || len(ag.resumed) != 0 {
+		t.Fatalf("sid=%q resumed=%v", s.SessionID, ag.resumed)
 	}
 }
 
@@ -176,7 +191,7 @@ func TestResumeNoSessionsFallsBackToNew(t *testing.T) {
 func TestResumeResumeErrorFallsBack(t *testing.T) {
 	ag := &fakeAgent{
 		caps:      client.Caps{ListSessions: true, ResumeSession: true},
-		listResp:  []client.SessionInfo{{SessionId: "x"}},
+		seed:      "x",
 		resumeErr: errors.New("nope"),
 	}
 	m := newManagerT(t, Config{Agent: ag})
@@ -466,7 +481,7 @@ func TestRaceLoserBranch(t *testing.T) {
 
 func TestResetSkipsResumeOnce(t *testing.T) {
 	ag := &fakeAgent{caps: client.Caps{ListSessions: true, ResumeSession: true},
-		listResp: []client.SessionInfo{{SessionId: "old"}}}
+		seed: "old"}
 	m := newManagerT(t, Config{Agent: ag})
 	s, _ := m.GetOrCreate(context.Background(), "k", stubSink{})
 	if s.SessionID != "old" {
@@ -491,8 +506,8 @@ func TestResetSkipsResumeOnce(t *testing.T) {
 	m.fresh = map[string]bool{}
 	m.mu.Unlock()
 	s, _ = m.GetOrCreate(context.Background(), "k", stubSink{})
-	if s.SessionID != "old" {
-		t.Fatalf("resume tier restored = %s", s.SessionID)
+	if s.SessionID != "sess-1" || ag.resumed[len(ag.resumed)-1] != "sess-1" {
+		t.Fatalf("resume tier restored = %s, want the post-reset session", s.SessionID)
 	}
 }
 
@@ -541,5 +556,137 @@ func TestGCClosesBeforeDrop(t *testing.T) {
 		if len(ag.order) != 2 || ag.order[0] != "close" || ag.order[1] != "drop" {
 			t.Fatalf("order = %v", ag.order)
 		}
+	}
+}
+
+// seqAgent hands out a distinct id per NewSession.
+type seqAgent struct {
+	fakeAgent
+	n int
+}
+
+func (a *seqAgent) NewSession(context.Context, string, client.SessionUpdateSink, []acp.ContentBlock) (acp.SessionId, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.n++
+	return acp.SessionId("opaque/id:" + string(rune('0'+a.n))), nil
+}
+
+// Two conversations sharing one cwd each resume their own session after a
+// restart, never the other's (nor whatever the agent lists first).
+func TestResumeSharedCwdEachOwnSession(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared")
+	cwdFor := func(string, string) (string, error) { return shared, os.MkdirAll(shared, 0o755) }
+	caps := client.Caps{ListSessions: true, ResumeSession: true}
+
+	ag1 := &seqAgent{fakeAgent: fakeAgent{caps: caps}}
+	m1 := newManagerT(t, Config{Agent: ag1, StateDir: dir, CwdFor: cwdFor})
+	a1, _ := m1.GetOrCreate(context.Background(), "a", stubSink{})
+	b1, _ := m1.GetOrCreate(context.Background(), "b", stubSink{})
+	if a1.SessionID == b1.SessionID {
+		t.Fatalf("same sid %s", a1.SessionID)
+	}
+	_ = m1.Close()
+
+	// Restart, asking in the reverse order.
+	ag2 := &seqAgent{fakeAgent: fakeAgent{caps: caps}}
+	m2 := newManagerT(t, Config{Agent: ag2, StateDir: dir, CwdFor: cwdFor})
+	b2, _ := m2.GetOrCreate(context.Background(), "b", stubSink{})
+	a2, _ := m2.GetOrCreate(context.Background(), "a", stubSink{})
+	if a2.SessionID != a1.SessionID || b2.SessionID != b1.SessionID {
+		t.Fatalf("a %s->%s, b %s->%s", a1.SessionID, a2.SessionID, b1.SessionID, b2.SessionID)
+	}
+	if ag2.n != 0 || len(ag2.resumed) != 2 {
+		t.Fatalf("new=%d resumed=%v", ag2.n, ag2.resumed)
+	}
+}
+
+// A reset conversation saves its new session id, so the next restart
+// resumes the new session, not the discarded one.
+func TestResetPersistsNewSessionID(t *testing.T) {
+	dir := t.TempDir()
+	ag := &fakeAgent{caps: client.Caps{ResumeSession: true}, seed: "old", newID: "new"}
+	m := newManagerT(t, Config{Agent: ag, StateDir: dir})
+	_, _ = m.GetOrCreate(context.Background(), "k", stubSink{})
+	_ = m.Reset("k")
+	if s, _ := m.GetOrCreate(context.Background(), "k", stubSink{}); s.SessionID != "new" {
+		t.Fatalf("sid %s", s.SessionID)
+	}
+	_ = m.Close()
+	m2 := newManagerT(t, Config{Agent: &fakeAgent{caps: client.Caps{ResumeSession: true}}, StateDir: dir})
+	if s, _ := m2.GetOrCreate(context.Background(), "k", stubSink{}); s.SessionID != "new" {
+		t.Fatalf("after restart sid %s", s.SessionID)
+	}
+}
+
+// Without the resume capability nothing is resumed, even with a saved id.
+func TestNoResumeCapCreatesNew(t *testing.T) {
+	ag := &fakeAgent{caps: client.Caps{ListSessions: true, LoadSession: true}, seed: "old"}
+	m := newManagerT(t, Config{Agent: ag})
+	if s, _ := m.GetOrCreate(context.Background(), "k", stubSink{}); s.SessionID != "sess-1" || len(ag.resumed) != 0 {
+		t.Fatalf("sid %s resumed %v", s.SessionID, ag.resumed)
+	}
+}
+
+// A key that is not a single path component cannot hold a session file:
+// it gets a new session and nothing is persisted.
+func TestSessionIDNotPersistedForBadKey(t *testing.T) {
+	dir := t.TempDir()
+	ag := &fakeAgent{caps: client.Caps{ResumeSession: true}}
+	m := newManagerT(t, Config{Agent: ag, StateDir: dir, CwdFor: func(sd, _ string) (string, error) { return sd, nil }})
+	if s, err := m.GetOrCreate(context.Background(), "a/b", stubSink{}); err != nil || s.SessionID != "sess-1" {
+		t.Fatalf("sid %v err %v", s, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "convs")); !os.IsNotExist(err) {
+		t.Fatalf("convs dir created: %v", err)
+	}
+}
+
+// An unreadable or unwritable session file is logged, not fatal.
+func TestSessionFileIOErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "convs", "k", sessionFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "convs", "k", sessionFile+".tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "convs", "j"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ag := &fakeAgent{caps: client.Caps{ResumeSession: true}}
+	m := newManagerT(t, Config{Agent: ag, StateDir: dir, CwdFor: func(sd, _ string) (string, error) { return sd, nil }})
+	if s, err := m.GetOrCreate(context.Background(), "k", stubSink{}); err != nil || s.SessionID != "sess-1" {
+		t.Fatalf("k: %v %v", s, err)
+	}
+	if s, err := m.GetOrCreate(context.Background(), "j", stubSink{}); err != nil || s.SessionID != "sess-1" {
+		t.Fatalf("j: %v %v", s, err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "convs", "k", sessionFile+".tmp")); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.Reset("k")
+	if _, err := m.GetOrCreate(context.Background(), "k", stubSink{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two racing GetOrCreate calls can resume the same saved id; the loser
+// must not drop the session the winner holds.
+func TestRaceLoserSameResumedSessionNotDropped(t *testing.T) {
+	dir := t.TempDir()
+	seedSession(t, dir, "k", "shared")
+	ag := &fakeAgent{caps: client.Caps{ResumeSession: true}}
+	var mgr *Manager
+	winner := &Session{Key: "k", SessionID: "shared", lastUsed: time.Now()}
+	mgr = newManagerT(t, Config{Agent: ag, StateDir: dir, CwdFor: func(sd, key string) (string, error) {
+		mgr.mu.Lock()
+		mgr.byKey[key] = winner
+		mgr.mu.Unlock()
+		return sd, nil
+	}})
+	if got, _ := mgr.GetOrCreate(context.Background(), "k", stubSink{}); got != winner || len(ag.drops) != 0 {
+		t.Fatalf("got %v drops %v", got, ag.drops)
 	}
 }
