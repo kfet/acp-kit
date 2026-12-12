@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-12
+
 ### Fixed
 
 - state: resume restores exactly the session that conversation last used. The Manager now saves each conversation's ACP session id in `<StateDir>/convs/<key>/.session` and on restart resumes that id with `session/resume`. It no longer resumes the newest session that `session/list` returns for the cwd, which could hand one conversation another's session when they share a cwd. With no saved id, or when resume fails, it creates a new session. Keys that are not one safe path component get no saved id.
