@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-15
+
 ### Added
 - `client`: ACP session options. `Caps.SessionOptions` reflects `sessionCapabilities.options`; `AgentProc.SessionOptions(ctx, cwd, sid)` calls `session/options` (returns `ErrOptionsUnsupported` without the capability, and `ErrOptionsSessionUnsupported` for a session id when the agent supports neither load nor resume) and refreshes `Models()` from its model option.
 
