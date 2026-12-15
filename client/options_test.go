@@ -34,6 +34,17 @@ type optionsAgent struct {
 	mu      sync.Mutex
 	reqs    []acp.UnstableSessionOptionsRequest
 	created int
+	setup   []json.RawMessage // params.configOptions of session/new and session/resume
+}
+
+func (f *optionsAgent) noteSetup(params json.RawMessage) {
+	var p struct {
+		ConfigOptions json.RawMessage `json:"configOptions"`
+	}
+	_ = json.Unmarshal(params, &p)
+	f.mu.Lock()
+	f.setup = append(f.setup, p.ConfigOptions)
+	f.mu.Unlock()
 }
 
 func (f *optionsAgent) configOptions() []any {
@@ -54,7 +65,11 @@ func (f *optionsAgent) handle(_ context.Context, method string, params json.RawM
 	switch method {
 	case acp.AgentMethodInitialize:
 		return map[string]any{"protocolVersion": acp.ProtocolVersionNumber, "agentCapabilities": map[string]any{"loadSession": f.load, "sessionCapabilities": f.caps}}, nil
+	case acp.AgentMethodSessionResume:
+		f.noteSetup(params)
+		return map[string]any{}, nil
 	case acp.AgentMethodSessionNew:
+		f.noteSetup(params)
 		f.mu.Lock()
 		f.created++
 		f.mu.Unlock()
@@ -210,5 +225,66 @@ func TestProbeModelsFallsBackToSession(t *testing.T) {
 				t.Fatalf("current = %q", cur)
 			}
 		})
+	}
+}
+
+func TestWithConfigValues(t *testing.T) {
+	vals := []ConfigValue{{"model", "p/b"}, {"thinking", "high"}, {"", "x"}, {"model", "p/c"}}
+	const want = `[{"configId":"model","value":"p/c"},{"configId":"thinking","value":"high"}]`
+	for name, tc := range map[string]struct {
+		caps map[string]any
+		want string
+	}{
+		"capability":    {optionsResumeCap, want},
+		"no capability": {map[string]any{"resume": map[string]any{}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &optionsAgent{caps: tc.caps}
+			pc := startPaired(t, Config{Command: []string{"x"}}, f.handle)
+			a := pc.agent
+			ctx := WithConfigValues(context.Background(), vals...)
+			sid, err := a.NewSession(ctx, "/cwd", &recSink{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.ResumeSession(ctx, "/cwd", sid, &recSink{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.NewSession(context.Background(), "/cwd", &recSink{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			f.mu.Lock()
+			got := append([]json.RawMessage(nil), f.setup...)
+			f.mu.Unlock()
+			if len(got) != 3 || string(got[0]) != tc.want || string(got[1]) != tc.want || len(got[2]) != 0 {
+				t.Fatalf("configOptions sent = %q, want %q twice then none", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWithConfigValuesEmpty(t *testing.T) {
+	caps := Caps{SessionOptions: true}
+	for _, ctx := range []context.Context{
+		WithConfigValues(context.Background()),
+		WithConfigValues(context.Background(), ConfigValue{Value: "x"}),
+	} {
+		if got := initialConfig(ctx, caps); len(got) != 0 {
+			t.Fatalf("got %+v", got)
+		}
+	}
+}
+
+func TestProbeModelsIgnoresConfigValues(t *testing.T) {
+	f := &optionsAgent{caps: optionsCap}
+	pc := startPaired(t, Config{Command: []string{"x"}}, f.handle)
+	ctx := WithConfigValues(context.Background(), ConfigValue{"model", "p/b"})
+	if err := pc.agent.ProbeModels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.created != 1 || len(f.setup) != 1 || len(f.setup[0]) != 0 {
+		t.Fatalf("created %d, configOptions %q", f.created, f.setup)
 	}
 }

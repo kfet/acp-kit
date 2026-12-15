@@ -60,3 +60,52 @@ func (a *AgentProc) SessionOptions(ctx context.Context, cwd string, sid acp.Sess
 	}
 	return resp.ConfigOptions, nil
 }
+
+// ConfigValue is one initial config option value for session setup: the
+// id of a select option and the value id to start it with.
+type ConfigValue struct {
+	ConfigID string
+	Value    string
+}
+
+type configValuesKey struct{}
+
+// WithConfigValues returns a ctx under which NewSession, NewSessionWithMeta,
+// ResumeSession and ResumeSessionWithSystemPrompt send vals as the
+// request's initial configOptions. ForkSession and respawn recovery do
+// not. The agent applies them in order and ignores ones it no longer
+// allows, so list them in the order the agent lists its options and read
+// the resulting values from the session (CurrentModel, SessionStats). Without
+// Caps().SessionOptions nothing is sent, as ACP requires. A repeated
+// ConfigID keeps its last value, in the position of its first; an empty
+// ConfigID is dropped. ProbeModels ignores the values.
+func WithConfigValues(ctx context.Context, vals ...ConfigValue) context.Context {
+	return context.WithValue(ctx, configValuesKey{}, append([]ConfigValue(nil), vals...))
+}
+
+// initialConfig is the configOptions to send on a setup request made under
+// ctx, or nil when there are none or the agent lacks the capability.
+func initialConfig(ctx context.Context, caps Caps) []acp.InitialSessionConfigOption {
+	vals, _ := ctx.Value(configValuesKey{}).([]ConfigValue)
+	if len(vals) == 0 || !caps.SessionOptions {
+		return nil
+	}
+	pos := make(map[string]int, len(vals))
+	out := make([]acp.InitialSessionConfigOption, 0, len(vals))
+	for _, v := range vals {
+		if v.ConfigID == "" {
+			continue
+		}
+		e := acp.InitialSessionConfigOption{ValueId: &acp.InitialSessionConfigOptionValueId{
+			ConfigId: acp.SessionConfigId(v.ConfigID),
+			Value:    acp.SessionConfigValueId(v.Value),
+		}}
+		if i, ok := pos[v.ConfigID]; ok {
+			out[i] = e
+			continue
+		}
+		pos[v.ConfigID] = len(out)
+		out = append(out, e)
+	}
+	return out
+}

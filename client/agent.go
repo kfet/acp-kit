@@ -513,10 +513,11 @@ func (a *AgentProc) NewSessionWithMeta(ctx context.Context, cwd string, sink Ses
 	}
 	caps := a.Caps()
 	req := acp.NewSessionRequest{
-		Cwd:          cwd,
-		McpServers:   a.cfg.mcpFor(cwd),
-		Meta:         mustMeta(withLegacySystemPrompt(caps, base, systemPromptBlocks)),
-		SystemPrompt: stableSystemPrompt(caps, systemPromptBlocks),
+		Cwd:           cwd,
+		McpServers:    a.cfg.mcpFor(cwd),
+		Meta:          mustMeta(withLegacySystemPrompt(caps, base, systemPromptBlocks)),
+		SystemPrompt:  stableSystemPrompt(caps, systemPromptBlocks),
+		ConfigOptions: initialConfig(ctx, caps),
 	}
 	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionNew, req)
 	if err != nil {
@@ -722,6 +723,7 @@ func (a *AgentProc) Models() (models []ModelInfo, currentID string) {
 // from Models() afterwards. Idempotent: a no-op if Models() already has
 // a list.
 func (a *AgentProc) ProbeModels(ctx context.Context) error {
+	ctx = context.WithValue(ctx, configValuesKey{}, nil)
 	a.mu.Lock()
 	if a.models != nil {
 		a.mu.Unlock()
@@ -796,12 +798,14 @@ func (a *AgentProc) ResumeSessionWithSystemPrompt(ctx context.Context, cwd strin
 	if err != nil {
 		return err
 	}
+	caps := a.Caps()
 	resp, err := rpc[sessionResponse](ctx, g, acp.AgentMethodSessionResume, acp.ResumeSessionRequest{
-		SessionId:    sid,
-		Cwd:          cwd,
-		McpServers:   a.cfg.mcpFor(cwd),
-		Meta:         mustMeta(withOrigin(ctx, nil)),
-		SystemPrompt: stableSystemPrompt(a.Caps(), systemPromptBlocks),
+		SessionId:     sid,
+		Cwd:           cwd,
+		McpServers:    a.cfg.mcpFor(cwd),
+		Meta:          mustMeta(withOrigin(ctx, nil)),
+		SystemPrompt:  stableSystemPrompt(caps, systemPromptBlocks),
+		ConfigOptions: initialConfig(ctx, caps),
 	})
 	if err != nil {
 		return err
