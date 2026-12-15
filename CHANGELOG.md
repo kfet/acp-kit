@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-15
+
 ### Added
 - `client`: initial config option values on session setup. `WithConfigValues(ctx, ...ConfigValue)` makes `NewSession`, `NewSessionWithMeta` and `ResumeSession` send them as `configOptions` (ACP session options, stabilized); nothing is sent unless the agent advertises `sessionCapabilities.options`. A repeated id keeps its last value; an empty id is dropped. `ProbeModels` ignores the values.
 
