@@ -8,6 +8,12 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Added
+- `client`: ACP session options. `Caps.SessionOptions` reflects `sessionCapabilities.options`; `AgentProc.SessionOptions(ctx, cwd, sid)` calls `session/options` (returns `ErrOptionsUnsupported` without the capability) and refreshes `Models()` from its model option.
+
+### Changed
+- `ProbeModels` asks `session/options` when the agent advertises it, so no throwaway session is created; it falls back to the throwaway session otherwise, or when the answer has no model option.
+
 ## [0.55.1] - 2026-12-12
 
 ### Fixed

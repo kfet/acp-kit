@@ -36,11 +36,13 @@
 // once the model list is cached, so a retry that races a
 // concurrently-created real session costs nothing.
 //
-// One cost is accepted and must not be "optimised" away: ProbeModels
-// creates a throwaway session in a temp dir and drops its sink, and ACP
-// has no session/delete, so that session stays idle inside the agent
-// for the agent's lifetime. It buys a model list that is correct from
-// the first interaction instead of from the first conversation.
+// An agent advertising sessionCapabilities.options is asked through
+// session/options, which creates nothing. For any other agent one cost
+// is accepted and must not be "optimised" away: ProbeModels creates a
+// throwaway session in a temp dir and drops its sink, and that session
+// stays idle inside the agent for the agent's lifetime. It buys a model
+// list that is correct from the first interaction instead of from the
+// first conversation.
 package probe
 
 import (

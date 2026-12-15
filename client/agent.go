@@ -73,6 +73,11 @@ type Caps struct {
 	// (an object, `{}` in v1): the agent implements session/set_title.
 	// Clients must not call SetTitle without it.
 	SessionTitle bool
+	// SessionOptions reflects agentCapabilities.sessionCapabilities.options
+	// (an object, `{}` in v1): the agent implements session/options and
+	// accepts initial configOptions on session setup. Clients must not
+	// call SessionOptions without it.
+	SessionOptions bool
 	// EmbeddedContext reflects
 	// agentCapabilities.promptCapabilities.embeddedContext: when true,
 	// the relay may emit ContentBlock::Resource (with TextResourceContents)
@@ -390,11 +395,12 @@ func parseCaps(raw json.RawMessage) Caps {
 		AgentCapabilities struct {
 			LoadSession         bool `json:"loadSession"`
 			SessionCapabilities struct {
-				List   *json.RawMessage `json:"list"`
-				Resume *json.RawMessage `json:"resume"`
-				Close  *json.RawMessage `json:"close"`
-				Title  json.RawMessage  `json:"title"`
-				Fork   *struct {
+				List    *json.RawMessage `json:"list"`
+				Resume  *json.RawMessage `json:"resume"`
+				Close   *json.RawMessage `json:"close"`
+				Title   json.RawMessage  `json:"title"`
+				Options json.RawMessage  `json:"options"`
+				Fork    *struct {
 					Meta map[string]json.RawMessage `json:"_meta"`
 				} `json:"fork"`
 			} `json:"sessionCapabilities"`
@@ -443,6 +449,7 @@ func parseCaps(raw json.RawMessage) Caps {
 		ForkAt:               fork != nil && fork.Meta["at"] != nil,
 		CloseSession:         env.AgentCapabilities.SessionCapabilities.Close != nil,
 		SessionTitle:         isJSONObject(env.AgentCapabilities.SessionCapabilities.Title),
+		SessionOptions:       isJSONObject(env.AgentCapabilities.SessionCapabilities.Options),
 		EmbeddedContext:      env.AgentCapabilities.PromptCapabilities.EmbeddedContext,
 		Image:                env.AgentCapabilities.PromptCapabilities.Image,
 		Audio:                env.AgentCapabilities.PromptCapabilities.Audio,
@@ -709,8 +716,9 @@ func (a *AgentProc) Models() (models []ModelInfo, currentID string) {
 	return out, a.models.current
 }
 
-// ProbeModels creates a throwaway session in the agent's cwd to read its
-// available-models list, then cancels it. The cached snapshot is returned
+// ProbeModels reads the agent's available-models list: through
+// session/options when the agent advertises it, else by creating a
+// throwaway session in a temp dir and dropping it. The cached snapshot is returned
 // from Models() afterwards. Idempotent: a no-op if Models() already has
 // a list.
 func (a *AgentProc) ProbeModels(ctx context.Context) error {
@@ -726,6 +734,19 @@ func (a *AgentProc) ProbeModels(ctx context.Context) error {
 		return fmt.Errorf("probe models: %w", err)
 	}
 	defer os.RemoveAll(probeCwd)
+
+	// session/options answers without creating a session; fall back to a
+	// throwaway session when the agent lacks it or the answer has no model.
+	if a.Caps().SessionOptions {
+		if _, err := a.SessionOptions(ctx, probeCwd, ""); err == nil {
+			a.mu.Lock()
+			probed := a.models != nil
+			a.mu.Unlock()
+			if probed {
+				return nil
+			}
+		}
+	}
 
 	// Use a noop sink — we don't care about updates.
 	sid, err := a.NewSession(ctx, probeCwd, noopSink{}, nil)
