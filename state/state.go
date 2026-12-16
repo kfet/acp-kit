@@ -52,6 +52,12 @@ type Config struct {
 	// path components and are stored under <StateDir>/convs/<key>.
 	CwdFor CwdFor
 
+	// AdoptUnownedSessions turns on the resume fallback (see
+	// SessionLister). Set it only when each conversation has its own
+	// cwd: with a shared cwd the fallback can give one conversation
+	// another's session.
+	AdoptUnownedSessions bool
+
 	// SystemPrompt is durable per-session instruction text. If Provider is set,
 	// it is called for each new/resumed session and overrides SystemPrompt.
 	SystemPrompt         string
@@ -480,17 +486,62 @@ func writeAtomic(root *os.Root, rel string, data []byte) error {
 	return root.Rename(tmp, rel)
 }
 
-// tryResume resumes exactly the session id saved for key. It never picks
-// a session from the agent's list: many conversations may share a cwd,
-// so "newest in this cwd" can belong to another conversation.
+// SessionLister is optional on Agent. When Config.AdoptUnownedSessions
+// is set and the agent implements it and advertises session/list, tryResume falls back to the newest session in
+// the conversation's cwd that no other conversation owns. This keeps
+// conversations whose id was never saved (state from before acp-kit
+// v0.55.1, or a fork filed by an older consumer) on their session.
+type SessionLister interface {
+	ListSessions(ctx context.Context, cwd string) ([]client.SessionInfo, error)
+}
+
+// SavedSession returns the session id persisted for key, or "" if none.
+func (m *Manager) SavedSession(key string) acp.SessionId {
+	return acp.SessionId(m.savedSessionID(key))
+}
+
+// AdoptSession binds sid to key: the next GetOrCreate for key resumes
+// sid. Use it after the consumer creates a session outside the manager
+// (for example session/fork for a branch conversation). It fails when
+// key is live, because a live conversation already has its session.
+func (m *Manager) AdoptSession(key string, sid acp.SessionId) error {
+	if err := validateKeyComponent(key); err != nil {
+		return err
+	}
+	if sid == "" {
+		return errors.New("state: adopt: empty session id")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.byKey[key]; ok {
+		return fmt.Errorf("state: adopt: conversation %s is live", key)
+	}
+	if m.root == nil {
+		return errors.New("state: adopt: manager is closed")
+	}
+	return writeAtomic(m.root, sessionPath(key), []byte(sid))
+}
+
+// tryResume resumes the session id saved for key. When there is no
+// saved id, or it cannot be resumed, it falls back to the newest session
+// in cwd that no other conversation has saved (see SessionLister).
 func (m *Manager) tryResume(ctx context.Context, key string, caps client.Caps, cwd string, sink client.SessionUpdateSink, sysBlocks []acp.ContentBlock) (acp.SessionId, bool) {
 	if !caps.ResumeSession {
 		return "", false
 	}
-	sid := acp.SessionId(m.savedSessionID(key))
-	if sid == "" {
+	saved := m.SavedSession(key)
+	if saved != "" && m.resume(ctx, cwd, saved, sink, sysBlocks) {
+		return saved, true
+	}
+	sid := m.adoptable(ctx, key, caps, cwd, saved)
+	if sid == "" || !m.resume(ctx, cwd, sid, sink, sysBlocks) {
 		return "", false
 	}
+	kitlog.Debugf("state: %s adopted session %s, the newest unowned one in %s", key, sid, cwd)
+	return sid, true
+}
+
+func (m *Manager) resume(ctx context.Context, cwd string, sid acp.SessionId, sink client.SessionUpdateSink, sysBlocks []acp.ContentBlock) bool {
 	var err error
 	if r, ok := m.cfg.Agent.(SystemPromptResumer); ok && sysBlocks != nil {
 		err = r.ResumeSessionWithSystemPrompt(ctx, cwd, sid, sink, sysBlocks)
@@ -499,9 +550,56 @@ func (m *Manager) tryResume(ctx context.Context, key string, caps client.Caps, c
 	}
 	if err != nil {
 		kitlog.Debugf("state: resume %s in %s: %v", sid, cwd, err)
-		return "", false
+		return false
 	}
-	return sid, true
+	return true
+}
+
+// adoptable picks the newest session in cwd that is not failed and not
+// saved by another conversation, or "".
+func (m *Manager) adoptable(ctx context.Context, key string, caps client.Caps, cwd string, failed acp.SessionId) acp.SessionId {
+	lister, ok := m.cfg.Agent.(SessionLister)
+	if !ok || !caps.ListSessions || !m.cfg.AdoptUnownedSessions {
+		return ""
+	}
+	list, err := lister.ListSessions(ctx, cwd)
+	if err != nil {
+		kitlog.Debugf("state: list sessions for %s: %v", cwd, err)
+		return ""
+	}
+	owned := m.ownedSessions(key)
+	for _, info := range list {
+		sid := acp.SessionId(info.SessionId)
+		if sid != "" && sid != failed && !owned[sid] {
+			return sid
+		}
+	}
+	return ""
+}
+
+// ownedSessions is the set of session ids saved by conversations other
+// than key, plus the ids of live sessions of other conversations.
+func (m *Manager) ownedSessions(key string) map[acp.SessionId]bool {
+	owned := map[acp.SessionId]bool{}
+	var entries []fs.DirEntry
+	if root := m.root; root != nil {
+		entries, _ = fs.ReadDir(root.FS(), "convs")
+	}
+	for _, e := range entries {
+		if e.IsDir() && e.Name() != key {
+			if sid := m.savedSessionID(e.Name()); sid != "" {
+				owned[acp.SessionId(sid)] = true
+			}
+		}
+	}
+	m.mu.Lock()
+	for k, s := range m.byKey {
+		if k != key {
+			owned[s.SessionID] = true
+		}
+	}
+	m.mu.Unlock()
+	return owned
 }
 
 // mkdirAll is root.MkdirAll that tolerates a concurrent creator.
