@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-15
+
 ### Added
 - `state`: `Manager.AdoptSession(key, sid)` binds a session made outside the manager (for example a session/fork) to a conversation, so its next `GetOrCreate` resumes it. `Manager.SavedSession(key)` reads the saved id.
 - `state`: opt-in resume fallback, `Config.AdoptUnownedSessions` (set it only when each conversation has its own cwd). When a conversation has no saved session id, or the saved id cannot be resumed, and the agent implements the optional `SessionLister` and advertises session/list, the manager adopts the newest session in the conversation's cwd that no other conversation owns (saved or live), and saves it. State from before v0.55.1 keeps its sessions across the upgrade.
