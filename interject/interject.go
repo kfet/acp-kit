@@ -46,15 +46,15 @@ const (
 	Abort
 )
 
-// String returns the action's tag word.
+// String says, in plain English, what the action does to the main turn.
 func (a Action) String() string {
 	switch a {
 	case Inform:
-		return "told main"
+		return "main turn continues with this info"
 	case Abort:
-		return "stopping"
+		return "stopping the main turn"
 	default:
-		return "answered"
+		return "no change to the main turn"
 	}
 }
 
@@ -244,8 +244,12 @@ func (i *Interjector) Take(conv string) string {
 		strings.Join(s.pending, "\n\n") + "\n\n"
 }
 
-// Tag is the marker a relay puts on the posted answer.
-func (r Reply) Tag() string { return fmt.Sprintf("*(quick reply · %s)*", r.Action) }
+// Header is the label a relay puts above the posted answer.
+func (r Reply) Header() string { return "↪ *side reply · main turn still running*" }
+
+// Tag is the footer a relay puts below the posted answer: it states
+// what the side branch does to the main turn.
+func (r Reply) Tag() string { return fmt.Sprintf("*(side reply · %s)*", r.Action) }
 
 // Parse splits the fork's output into the answer, an optional "NOTE:"
 // line just before the verdict, and the verdict line "ACTION CONF". An

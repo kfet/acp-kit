@@ -8,6 +8,10 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Changed
+
+- interject: `Reply.Tag` states in plain English what the side branch does to the main turn; new `Reply.Header` label.
+
 ## [0.59.0] - 2026-12-22
 
 ### Added

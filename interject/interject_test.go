@@ -91,12 +91,15 @@ func TestParse(t *testing.T) {
 }
 
 func TestActionString(t *testing.T) {
-	for a, w := range map[Action]string{None: "answered", Inform: "told main", Abort: "stopping"} {
+	for a, w := range map[Action]string{None: "no change to the main turn", Inform: "main turn continues with this info", Abort: "stopping the main turn"} {
 		if a.String() != w {
 			t.Error(a)
 		}
 	}
-	if (Reply{Action: Inform}).Tag() != "*(quick reply · told main)*" {
+	if (Reply{}).Header() != "↪ *side reply · main turn still running*" {
+		t.Fatal((Reply{}).Header())
+	}
+	if (Reply{Action: Inform}).Tag() != "*(side reply · main turn continues with this info)*" {
 		t.Error("tag")
 	}
 }
