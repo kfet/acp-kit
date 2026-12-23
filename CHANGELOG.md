@@ -8,6 +8,11 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-22
+
+### Added
+- `command`: `!login` accepts a unique case-insensitive prefix of a provider name (`!login anth` → anthropic). An ambiguous prefix lists the matches and starts no login.
+
 ## [0.58.0] - 2026-12-15
 
 ### Added

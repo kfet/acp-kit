@@ -1053,3 +1053,25 @@ func TestHelp_AddHelp(t *testing.T) {
 		t.Fatalf("missing extra help: %s", out.Text)
 	}
 }
+
+func TestStart_ProviderPrefixAlias(t *testing.T) {
+	f := newFake()
+	f.res = client.AuthResult{State: "ok"}
+	b := New(f)
+	b.Handle(context.Background(), "c1", "!login ANTH")
+	if len(f.calls) != 1 || f.calls[0].method != "oauth-anthropic" {
+		t.Fatalf("calls %+v", f.calls)
+	}
+}
+
+func TestStart_ProviderPrefixAmbiguous(t *testing.T) {
+	f := newFake()
+	f.methods = append(f.methods, client.AuthMethod{ID: "oauth-openai", Type: "agent"},
+		client.AuthMethod{ID: "oauth-openrouter", Type: "agent"})
+	b := New(f)
+	out, _ := b.Handle(context.Background(), "c1", "!login open")
+	if len(f.calls) != 0 || !strings.Contains(out.Text, "ambiguous provider") ||
+		!strings.Contains(out.Text, "openai, openrouter") {
+		t.Fatalf("got %q calls %+v", out.Text, f.calls)
+	}
+}

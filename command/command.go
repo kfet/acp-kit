@@ -906,6 +906,26 @@ func (b *Broker) resolveMethodID(provider string) (string, error) {
 			return m.ID, nil
 		}
 	}
+	// Short alias: a unique case-insensitive prefix of a provider name
+	// (`!login anth` → anthropic). An ambiguous prefix never guesses.
+	var hits []string
+	var hitID string
+	if want != "" {
+		for _, m := range loginable {
+			name := strings.TrimPrefix(m.ID, "oauth-")
+			if strings.HasPrefix(strings.ToLower(name), want) {
+				hits = append(hits, name)
+				hitID = m.ID
+			}
+		}
+	}
+	if len(hits) == 1 {
+		return hitID, nil
+	}
+	if len(hits) > 1 {
+		sort.Strings(hits)
+		return "", fmt.Errorf("ambiguous provider %q. Matches: %s", provider, strings.Join(hits, ", "))
+	}
 	available := make([]string, 0, len(loginable))
 	for _, m := range loginable {
 		available = append(available, strings.TrimPrefix(m.ID, "oauth-"))
