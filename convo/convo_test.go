@@ -3,6 +3,8 @@ package convo
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,8 +119,9 @@ func TestStandardCommandsNeverPrompt(t *testing.T) {
 	}
 	ag.setErr = errors.New("nope")
 	m.ApplyModel(ctx, "c", "s3")
-	if _, ok := m.Overrides().Pending("c", "s3"); !ok {
-		t.Fatal("failed apply marked")
+	m.ApplyModel(ctx, "c", "s3")
+	if len(ag.setCalls) != 3 {
+		t.Fatalf("a failed push must be tried again: %v", ag.setCalls)
 	}
 	m.ApplyModel(ctx, "none", "s3")
 	// Agent without SetModel: no-op.
@@ -536,20 +539,108 @@ func TestControllerACPSessionID(t *testing.T) {
 	}
 }
 
-func TestSetModelOverrideStoresExactID(t *testing.T) {
-	m := newM(t, Config{Agent: &fakeAgent{models: []client.ModelInfo{{ID: "p/m-5"}, {ID: "p/m-5-6"}}}})
-	if err := m.Controller().SetModelOverride("c", "p/m-*"); err != nil {
-		t.Fatal(err)
+// optionsAgent lists next on SessionOptions, as a session whose registry
+// has learned a new model does.
+type optionsAgent struct {
+	richAgent
+	next []client.ModelInfo
+	err  error
+}
+
+func (a *optionsAgent) SessionOptions(context.Context, string, acp.SessionId) ([]acp.SessionConfigOption, error) {
+	if a.err == nil {
+		a.models = a.next
 	}
-	if id, _ := m.Overrides().Get("c"); id != "p/m-5-6" {
+	return nil, a.err
+}
+
+func TestSelectorOverrideFollowsNewest(t *testing.T) {
+	ctx := context.Background()
+	old := []client.ModelInfo{{ID: "p/m-5"}, {ID: "p/m-5-6"}}
+	ag := &optionsAgent{next: old}
+	ag.models, ag.current = old, "p/other"
+	var changed string
+	var logs []string
+	m := newM(t, Config{Agent: ag, Logf: func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) },
+		Hooks: Hooks{ModelChanged: func(_, _, id string) { changed = id }}})
+	if err := m.Controller().SetModelOverride("c", "p/m-*"); err != nil || changed != "p/m-5-6" {
+		t.Fatalf("err = %v, changed = %q", err, changed)
+	}
+	if id, _ := m.Overrides().Get("c"); id != "p/m-*" {
+		t.Fatalf("override = %q, want the selector", id)
+	}
+	if st := m.Controller().StatusFor("c"); st.OverrideModel != "p/m-*" || st.EffectiveModel != "p/m-5-6" {
+		t.Fatalf("status = %+v", st)
+	}
+	// One push per model, then the same session moves when a new one ships.
+	m.ApplyModel(ctx, "c", "s")
+	m.ApplyModel(ctx, "c", "s")
+	ag.next = append(old, client.ModelInfo{ID: "p/m-6"})
+	m.ApplyModel(ctx, "c", "s")
+	// A failed refresh keeps the last list; an unsupported one is not logged.
+	ag.err = client.ErrOptionsUnsupported
+	m.ApplyModel(ctx, "c", "s")
+	if len(logs) != 0 {
+		t.Fatalf("logs = %v", logs)
+	}
+	ag.err = errors.New("slow")
+	m.ApplyModel(ctx, "c", "s")
+	if len(logs) != 1 || !strings.Contains(logs[0], "slow") {
+		t.Fatalf("logs = %v", logs)
+	}
+	want := []string{"s=p/m-5-6", "s=p/m-6"}
+	if !slices.Equal(ag.setCalls, want) {
+		t.Fatalf("set calls = %v, want %v", ag.setCalls, want)
+	}
+	// The family is gone: the session keeps its model, the choice stays.
+	ag.err, ag.next = nil, []client.ModelInfo{{ID: "p/other"}}
+	m.ApplyModel(ctx, "c", "s")
+	if len(ag.setCalls) != 2 || len(logs) != 2 || m.EffectiveModel("c") != "p/other" {
+		t.Fatalf("set calls = %v, logs = %v", ag.setCalls, logs)
+	}
+	if id, _ := m.Overrides().Get("c"); id != "p/m-*" {
 		t.Fatalf("override = %q", id)
 	}
-	// With no model list yet, a selector must not reach the agent raw.
-	m = newM(t, Config{Agent: &fakeAgent{}})
+}
+
+func TestSetModelOverrideSelectorNeedsList(t *testing.T) {
+	m := newM(t, Config{Agent: &fakeAgent{}})
 	if err := m.Controller().SetModelOverride("c", "p/m-*"); !errors.Is(err, command.ErrModelsUnknown) {
 		t.Fatal(err)
 	}
 	if _, ok := m.Overrides().Get("c"); ok {
 		t.Fatal("selector stored")
+	}
+}
+
+func TestDefaultModelFollowed(t *testing.T) {
+	ctx := context.Background()
+	ag := &richAgent{}
+	ag.models = []client.ModelInfo{{ID: "p/m-5"}, {ID: "q/x"}}
+	def := "p/m-*"
+	m := newM(t, Config{Agent: ag, DefaultModel: func() string { return def }})
+	m.ApplyModel(ctx, "c", "s")
+	if m.Overrides().Len() != 0 {
+		t.Fatal("the default was copied into the conversation")
+	}
+	// A newer model, then another default: the conversation follows both.
+	ag.models = append(ag.models, client.ModelInfo{ID: "p/m-6"})
+	m.ApplyModel(ctx, "c", "s")
+	def = "q/x"
+	m.ApplyModel(ctx, "c", "s")
+	if got := m.EffectiveModel("c"); got != "q/x" {
+		t.Fatalf("effective = %q", got)
+	}
+	// An override wins. A dead or an empty default is not pushed.
+	_ = m.Overrides().Set("c", "p/m-5")
+	m.ApplyModel(ctx, "c", "s")
+	_ = m.Overrides().Set("c", "")
+	def = "p/gone"
+	m.ApplyModel(ctx, "c", "s")
+	def = ""
+	m.ApplyModel(ctx, "c", "s")
+	want := []string{"s=p/m-5", "s=p/m-6", "s=q/x", "s=p/m-5"}
+	if !slices.Equal(ag.setCalls, want) {
+		t.Fatalf("set calls = %v, want %v", ag.setCalls, want)
 	}
 }

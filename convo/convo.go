@@ -36,7 +36,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -56,6 +58,17 @@ type Agent interface {
 type ModelSetter interface {
 	SetModel(ctx context.Context, sid acp.SessionId, modelID string) error
 }
+
+// OptionsReader asks the agent for a session's config options, which
+// refreshes the list that Models serves. *client.AgentProc satisfies it.
+// ApplyModel uses it before it resolves a selector, so that a long-lived
+// session sees a model that shipped after it started.
+type OptionsReader interface {
+	SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error)
+}
+
+// optionsTimeout bounds the refresh: a slow agent must not hold up a turn.
+const optionsTimeout = 5 * time.Second
 
 // ModelReporter reports the model one session is running.
 // *client.AgentProc satisfies it. Without it, a conversation with no
@@ -196,7 +209,8 @@ type Hooks struct {
 	// Status and RelayInfo post-process the Manager's snapshot.
 	Status    func(token, conv string, ok bool, st command.SessionStatus) command.SessionStatus
 	RelayInfo func(token, conv string, ok bool, ri command.RelayInfo) command.RelayInfo
-	// ModelChanged runs after a successful `!model <id>`.
+	// ModelChanged runs after a successful `!model <id>`. modelID is the
+	// exact id, also when the user gave a selector.
 	ModelChanged func(token, conv, modelID string)
 	// Decorate post-processes a broker reply before it is sent.
 	Decorate func(text, reply string) string
@@ -235,6 +249,11 @@ type Config struct {
 	Poster    command.Poster
 	Scheduler command.Scheduler
 
+	// DefaultModel gives the model of every conversation with no override:
+	// an exact id, a selector, or "" for the agent's own default. It is
+	// read at each turn and never copied into a conversation, so a change
+	// reaches all of them. Optional.
+	DefaultModel func() string
 	// Overrides holds the `!model` choices. Nil = in-memory, or
 	// persistent when Store is set.
 	Overrides *Overrides
@@ -269,6 +288,8 @@ type Manager struct {
 	cfg    Config
 	broker *command.Broker
 	ov     *Overrides
+	// pushed is the last push of ApplyModel, by conversation.
+	pushed sync.Map
 	active *Active
 	lanes  *lanes
 }
@@ -444,30 +465,101 @@ func (m *Manager) deliver(err error, in *In) {
 	}
 }
 
-// ApplyModel pushes conv's sticky override to session sid, at most once
-// per session. Lazy on purpose: applying at `!model` time would need a
-// live session, and creating one from a settings command is a side
-// effect nobody asked for. A failure is logged and the turn continues on
-// whatever model the session already had — far better than refusing to
-// answer over a preference.
+// push is the last model pushed to a conversation's session.
+type push struct {
+	sid   acp.SessionId
+	model string
+}
+
+// modelChoice is what conv should run, an exact id or a selector: its own
+// override, else Config.DefaultModel, else "" (the agent decides). own
+// tells which.
+func (m *Manager) modelChoice(conv string) (choice string, own bool) {
+	if c, ok := m.ov.Get(conv); ok {
+		return c, true
+	}
+	if m.cfg.DefaultModel != nil {
+		return m.cfg.DefaultModel(), false
+	}
+	return "", false
+}
+
+// wantModel resolves modelChoice against the agent's list now. id is ""
+// when there is no choice. An own exact id is not checked against the
+// list: the user set it, and the agent gives the better error.
+func (m *Manager) wantModel(conv string) (id string, err error) {
+	choice, own := m.modelChoice(conv)
+	if choice == "" {
+		return "", nil
+	}
+	models, _ := m.cfg.Agent.Models()
+	if id, err = command.SelectModelID(models, choice); err != nil {
+		return "", err
+	}
+	if !own {
+		if err := ValidateModel(models, id); err != nil {
+			return "", fmt.Errorf("default model: %w", err)
+		}
+	}
+	return id, nil
+}
+
+// ApplyModel pushes the model conv should run (its sticky override, else
+// Config.DefaultModel) to session sid. It pushes once per session and
+// model. A relay calls it at the start of every turn, so a conversation
+// that follows a selector moves to a newer model on the first turn after
+// the agent lists it, and one that follows the default moves with it.
+//
+// Lazy on purpose: applying at `!model` time would need a live session, and
+// creating one from a settings command is a side effect nobody asked for. A
+// failure is logged and the turn continues on whatever model the session
+// already had — far better than refusing to answer over a preference. The
+// next turn tries again. An Agent without SetModel is a no-op.
 func (m *Manager) ApplyModel(ctx context.Context, conv string, sid acp.SessionId) {
-	id, ok := m.ov.Pending(conv, sid)
+	ms, ok := m.cfg.Agent.(ModelSetter)
 	if !ok {
 		return
 	}
-	ms, ok := m.cfg.Agent.(ModelSetter)
-	if !ok {
+	if choice, _ := m.modelChoice(conv); command.IsSelector(choice) {
+		m.refreshModels(ctx, sid)
+	}
+	id, err := m.wantModel(conv)
+	if err != nil {
+		m.cfg.Logf("convo: selecting a model for %s: %v", conv, err)
+		return
+	}
+	want := push{sid, id}
+	if last, _ := m.pushed.Load(conv); id == "" || last == want {
 		return
 	}
 	if err := ms.SetModel(ctx, sid, id); err != nil {
 		m.cfg.Logf("convo: selecting model %s for %s: %v", id, conv, err)
 		return
 	}
-	m.ov.MarkApplied(conv, id, sid)
+	m.pushed.Store(conv, want)
 }
 
-// EffectiveModel is conv's override, else the model conv's live
-// session reports (see ModelReporter), else the agent's current model.
+// refreshModels updates the agent's model list from session sid. On a
+// failure the last known list stays in use.
+func (m *Manager) refreshModels(ctx context.Context, sid acp.SessionId) {
+	or, ok := m.cfg.Agent.(OptionsReader)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, optionsTimeout)
+	defer cancel()
+	// The session is live, so its own directory applies. The protocol still
+	// requires an absolute cwd.
+	_, err := or.SessionOptions(ctx, os.TempDir(), sid)
+	if err != nil && !errors.Is(err, client.ErrOptionsUnsupported) && !errors.Is(err, client.ErrOptionsSessionUnsupported) {
+		m.cfg.Logf("convo: refreshing the model list from %s: %v", sid, err)
+	}
+}
+
+// EffectiveModel is the exact id of conv's override, else of
+// Config.DefaultModel, else the model conv's
+// live session reports (see ModelReporter), else the agent's current model.
+// A selector that matches nothing now counts as no choice.
 func (m *Manager) EffectiveModel(conv string) string {
 	return m.effectiveModel(conv, conv)
 }
@@ -475,7 +567,7 @@ func (m *Manager) EffectiveModel(conv string) string {
 // effectiveModel is EffectiveModel reading the model of the session
 // at Sessions key key.
 func (m *Manager) effectiveModel(conv, key string) string {
-	if id, ok := m.ov.Get(conv); ok {
+	if id, err := m.wantModel(conv); err == nil && id != "" {
 		return id
 	}
 	if id := m.sessionModel(key); id != "" {
@@ -555,19 +647,19 @@ func (c controller) SetModelOverride(token, modelID string) error {
 		return ErrNoConversation
 	}
 	models, _ := c.AvailableModels()
-	// The override holds the exact id, never a selector.
-	modelID, err := command.SelectModelID(models, modelID)
+	id, err := command.SelectModelID(models, modelID)
 	if err != nil {
 		return err
 	}
-	if err := ValidateModel(models, modelID); err != nil {
+	if err := ValidateModel(models, id); err != nil {
 		return err
 	}
+	// Store a selector as it is: the conversation follows the newest model.
 	if err := c.m.ov.Set(conv, modelID); err != nil {
 		c.m.cfg.Logf("convo: persisting model override for %s: %v", conv, err)
 	}
 	if c.m.cfg.Hooks.ModelChanged != nil {
-		c.m.cfg.Hooks.ModelChanged(token, conv, modelID)
+		c.m.cfg.Hooks.ModelChanged(token, conv, id)
 	}
 	return nil
 }
@@ -599,11 +691,8 @@ func (c controller) StatusForContext(ctx context.Context, token string) command.
 	st := command.SessionStatus{EffectiveModel: cur, DefaultModel: cur, ModelsAvailable: len(models)}
 	if ok {
 		key := c.sessionKey(ctx, conv)
-		if id, has := c.m.ov.Get(conv); has {
-			st.OverrideModel, st.EffectiveModel = id, id
-		} else if id := c.m.sessionModel(key); id != "" {
-			st.EffectiveModel = id
-		}
+		st.OverrideModel, _ = c.m.ov.Get(conv)
+		st.EffectiveModel = c.m.effectiveModel(conv, key)
 		// Only a relay that can stop a turn reports one running: the
 		// status line offers `!stop` for it.
 		st.TurnRunning = !c.m.cfg.NoStop && c.m.active.Running(key)

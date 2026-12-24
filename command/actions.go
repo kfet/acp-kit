@@ -172,7 +172,9 @@ func (b *Broker) StatusContext(ctx context.Context, convID string) (string, erro
 		fmt.Fprintf(&sb, "- here: %s\n", st.Where)
 	}
 	fmt.Fprintf(&sb, "- model: `%s`", st.EffectiveModel)
-	if st.OverrideModel != "" {
+	if IsSelector(st.OverrideModel) {
+		fmt.Fprintf(&sb, " (follows `%s`)", st.OverrideModel)
+	} else if st.OverrideModel != "" {
 		fmt.Fprintf(&sb, " (set via %smodel)", DisplaySigil)
 	}
 	sb.WriteString("\n")
@@ -307,14 +309,15 @@ func (b *Broker) ModelList(filter string) (string, error) {
 }
 
 // SelectModel switches the sticky model for the conversation. modelID
-// may be a selector (see LatestModel).
+// may be a selector (see LatestModel): the conversation then follows the
+// newest model that it matches.
 func (b *Broker) SelectModel(convID, modelID string) error {
 	_, err := b.SelectModelID(convID, modelID)
 	return err
 }
 
 // SelectModelID is SelectModel, and it also returns the exact id that a
-// selector resolved to, for the caller to report.
+// selector resolves to now, for the caller to report.
 func (b *Broker) SelectModelID(convID, modelID string) (string, error) {
 	if b.ctrl == nil {
 		return "", ErrNoController
@@ -324,7 +327,7 @@ func (b *Broker) SelectModelID(convID, modelID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return id, b.ctrl.SetModelOverride(convID, id)
+	return id, b.ctrl.SetModelOverride(convID, modelID)
 }
 
 // NewSession drops the conversation's live session so the next turn

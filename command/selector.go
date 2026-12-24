@@ -33,9 +33,9 @@ func IsSelector(s string) bool {
 // A plain id, and a selector that is itself an available id, is returned
 // as it is. The error wraps ErrModelsUnknown or ErrNoModelMatch.
 //
-// Store the result, not the selector, as the model of a conversation:
-// the agent does not know selectors, and a running conversation must not
-// change model when a new one ships.
+// The agent does not know selectors, so send it only the result. To make a
+// conversation follow the newest model, store the selector and resolve it
+// at each turn, as convo.Manager does.
 func SelectModelID(all []client.ModelInfo, s string) (string, error) {
 	if !IsSelector(s) {
 		return s, nil

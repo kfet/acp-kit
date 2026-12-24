@@ -95,6 +95,8 @@ type Authenticator interface {
 // nor needs to.
 type Controller interface {
 	AvailableModels() (models []client.ModelInfo, currentID string)
+	// SetModelOverride gets modelID as the user gave it: an exact id or a
+	// selector (see IsSelector). The agent accepts exact ids only.
 	SetModelOverride(convID, modelID string) error
 	ResetSession(convID string) error
 	StatusFor(convID string) SessionStatus
@@ -185,7 +187,7 @@ var passthroughAllow = map[string]bool{
 type SessionStatus struct {
 	EffectiveModel  string // override if set, else the configured default
 	DefaultModel    string
-	OverrideModel   string // "" when no !model override is active
+	OverrideModel   string // the !model choice, an exact id or a selector; "" when none is active
 	Thinking        string
 	HasSession      bool
 	ModelsAvailable int
@@ -691,7 +693,7 @@ func capitalise(s string) string {
 // with exactly one best candidate switches too, and the reply echoes
 // the full id so an approximate match is never silent; anything else
 // lists what the filter matches. A selector ("anthropic/claude-opus-*",
-// see LatestModel) switches to the newest model it matches.
+// see LatestModel) makes the chat follow the newest model it matches.
 func (b *Broker) model(convID, arg string) *Outcome {
 	if b.ctrl == nil {
 		return &Outcome{Text: "Session control is unavailable."}
@@ -705,7 +707,10 @@ func (b *Broker) model(convID, arg string) *Outcome {
 		if err != nil {
 			return &Outcome{Text: fmt.Sprintf("❌ %v. Use `%smodel` to see available ids.", err, DisplaySigil)}
 		}
-		return b.setModelVia(convID, arg, id)
+		if err := b.SelectModel(convID, arg); err != nil {
+			return &Outcome{Text: fmt.Sprintf("❌ %v.", err)}
+		}
+		return &Outcome{Text: fmt.Sprintf("✅ This chat follows `%s` — now `%s`, and a newer model when one ships. Applies from your next message.", arg, id)}
 	}
 	exact, cands := ResolveModel(all, arg)
 	if exact {

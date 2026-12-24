@@ -8,6 +8,14 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Added
+- `convo.Config.DefaultModel`: the model of every conversation with no override, an exact id or a selector. The Manager reads it at each turn and never copies it into a conversation, so a new default or a newer model reaches all of them.
+
+### Changed
+- A model selector now sticks. A conversation set to `anthropic/claude-opus-*` keeps the selector, and `ApplyModel` resolves it at the start of each turn, so the conversation moves to a newer model by itself. Before, it kept the exact id that the selector gave when it was set. An exact id stays a pin. `ApplyModel` first refreshes the model list with session/options when the agent supports it (new optional `convo.OptionsReader`). When nothing matches, the session keeps its model.
+- `!status` shows `follows <selector>`. `SessionStatus.OverrideModel` holds the choice, `EffectiveModel` the exact id.
+- **Breaking:** `command.Controller.SetModelOverride` can receive a selector. `convo.Overrides.Get` can return one. `ApplyModel` no longer marks the override as applied in `Overrides`; the Manager records what it pushed.
+
 ## [0.61.0] - 2026-12-23
 
 ### Added

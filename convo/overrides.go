@@ -49,6 +49,10 @@ type choice struct {
 
 // Overrides holds the sticky per-conversation model chosen with `!model`.
 //
+// A choice may be a selector (command.IsSelector). It is stored as the
+// user gave it, so the conversation follows the newest model: the Manager
+// resolves it at each use, and records its own pushes.
+//
 // Each choice also records the ACP session it was last pushed to, so a
 // relay that applies overrides lazily (at the start of the next turn)
 // re-applies after idle GC or a reset hands the conversation a new
@@ -79,7 +83,8 @@ func NewOverrides(store Store) (*Overrides, error) {
 	return o, nil
 }
 
-// Get returns conv's override, if any.
+// Get returns conv's override as chosen, an exact id or a selector. Use
+// Manager.EffectiveModel for the exact id.
 func (o *Overrides) Get(conv string) (string, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

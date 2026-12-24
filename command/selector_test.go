@@ -56,7 +56,7 @@ func TestSelectModelID(t *testing.T) {
 func TestModelCommandSelector(t *testing.T) {
 	c := &fakeCtrl{models: ids("anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6")}
 	b := withCtrl(c)
-	if o := b.model("c", "anthropic/claude-opus-*"); !strings.Contains(o.Text, "`anthropic/claude-opus-*` → `anthropic/claude-opus-5-6`") {
+	if o := b.model("c", "anthropic/claude-opus-*"); !strings.Contains(o.Text, "follows `anthropic/claude-opus-*` — now `anthropic/claude-opus-5-6`") {
 		t.Errorf("switch: %s", o.Text)
 	}
 	if o := b.model("c", "anthropic/claude-haiku-*"); !strings.Contains(o.Text, "❌ no available model matches") {
@@ -67,10 +67,22 @@ func TestModelCommandSelector(t *testing.T) {
 func TestBrokerSelectModelSelector(t *testing.T) {
 	c := &fakeCtrl{models: ids("p/m-5", "p/m-6")}
 	b := withCtrl(c)
-	if id, err := b.SelectModelID("c", "p/m-*"); err != nil || id != "p/m-6" || c.lastSet != [2]string{"c", "p/m-6"} {
+	if id, err := b.SelectModelID("c", "p/m-*"); err != nil || id != "p/m-6" || c.lastSet != [2]string{"c", "p/m-*"} {
 		t.Errorf("= %q, %v, set %v", id, err, c.lastSet)
 	}
 	if err := b.SelectModel("c", "p/x-*"); !errors.Is(err, ErrNoModelMatch) {
 		t.Errorf("no match: %v", err)
+	}
+}
+
+func TestStatusAndErrorForSelector(t *testing.T) {
+	c := &fakeCtrl{models: ids("p/m-6"), status: SessionStatus{EffectiveModel: "p/m-6", OverrideModel: "p/m-*"}, setErr: errors.New("no chat yet")}
+	b := withCtrl(c)
+	text, err := b.Status("c")
+	if err != nil || !strings.Contains(text, "- model: `p/m-6` (follows `p/m-*`)") {
+		t.Errorf("status = %q, %v", text, err)
+	}
+	if o := b.model("c", "p/m-*"); o.Text != "❌ no chat yet." {
+		t.Errorf("refused set: %q", o.Text)
 	}
 }
