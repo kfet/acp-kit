@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-23
+
 ### Added
 - `command`: model selectors. `anthropic/claude-opus-*` and `anthropic/opus/latest` name the newest model of a family; versions compare as numbers, and dated ids and variants (`-fast`, `:batch`) do not match. `SelectModelID` resolves one against the agent's model list; `IsSelector` and `LatestModel` are the parts. `!model`, `Broker.SelectModel` and convo's `SetModelOverride` accept a selector and store the exact id. With no match, or before the agent lists its models, they refuse and change nothing.
 
