@@ -109,6 +109,14 @@ func TestCurrentModelPerSession(t *testing.T) {
 	wantModel(t, a, s1, "p/m1")
 	wantModel(t, a, s2, "p/m1")
 
+	// The update also carries the list, even for a session not yet registered.
+	a.noteUpdate("early", acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
+		ConfigOptions: []acp.SessionConfigOption{modelOpt("p/new")}}})
+	if ms, _ := a.Models(); len(ms) != 1 || ms[0].ID != "p/new" {
+		t.Fatalf("models = %v", ms)
+	}
+	wantModel(t, a, "early", "")
+
 	// Dropping forgets it; a late SetModel cannot re-add it.
 	a.DropSession(s1)
 	wantModel(t, a, s1, "")

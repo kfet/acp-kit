@@ -8,6 +8,12 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-24
+
+### Changed
+- `client`: `Models` takes the model list from `config_option_update`, so an agent that pushes a changed list needs no request.
+- **Breaking:** `convo.ApplyModel` no longer sends session/options at each turn; `convo.OptionsReader` is removed.
+
 ## [0.62.0] - 2026-12-24
 
 ### Added

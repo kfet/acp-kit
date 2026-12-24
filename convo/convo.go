@@ -36,7 +36,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -58,17 +57,6 @@ type Agent interface {
 type ModelSetter interface {
 	SetModel(ctx context.Context, sid acp.SessionId, modelID string) error
 }
-
-// OptionsReader asks the agent for a session's config options, which
-// refreshes the list that Models serves. *client.AgentProc satisfies it.
-// ApplyModel uses it before it resolves a selector, so that a long-lived
-// session sees a model that shipped after it started.
-type OptionsReader interface {
-	SessionOptions(ctx context.Context, cwd string, sid acp.SessionId) ([]acp.SessionConfigOption, error)
-}
-
-// optionsTimeout bounds the refresh: a slow agent must not hold up a turn.
-const optionsTimeout = 5 * time.Second
 
 // ModelReporter reports the model one session is running.
 // *client.AgentProc satisfies it. Without it, a conversation with no
@@ -508,7 +496,9 @@ func (m *Manager) wantModel(conv string) (id string, err error) {
 // Config.DefaultModel) to session sid. It pushes once per session and
 // model. A relay calls it at the start of every turn, so a conversation
 // that follows a selector moves to a newer model on the first turn after
-// the agent lists it, and one that follows the default moves with it.
+// the agent lists it, and one that follows the default moves with it. It
+// asks the agent nothing: Models is kept current by session setup and by
+// config_option_update (see client.AgentProc.Models).
 //
 // Lazy on purpose: applying at `!model` time would need a live session, and
 // creating one from a settings command is a side effect nobody asked for. A
@@ -519,9 +509,6 @@ func (m *Manager) ApplyModel(ctx context.Context, conv string, sid acp.SessionId
 	ms, ok := m.cfg.Agent.(ModelSetter)
 	if !ok {
 		return
-	}
-	if choice, _ := m.modelChoice(conv); command.IsSelector(choice) {
-		m.refreshModels(ctx, sid)
 	}
 	id, err := m.wantModel(conv)
 	if err != nil {
@@ -537,23 +524,6 @@ func (m *Manager) ApplyModel(ctx context.Context, conv string, sid acp.SessionId
 		return
 	}
 	m.pushed.Store(conv, want)
-}
-
-// refreshModels updates the agent's model list from session sid. On a
-// failure the last known list stays in use.
-func (m *Manager) refreshModels(ctx context.Context, sid acp.SessionId) {
-	or, ok := m.cfg.Agent.(OptionsReader)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, optionsTimeout)
-	defer cancel()
-	// The session is live, so its own directory applies. The protocol still
-	// requires an absolute cwd.
-	_, err := or.SessionOptions(ctx, os.TempDir(), sid)
-	if err != nil && !errors.Is(err, client.ErrOptionsUnsupported) && !errors.Is(err, client.ErrOptionsSessionUnsupported) {
-		m.cfg.Logf("convo: refreshing the model list from %s: %v", sid, err)
-	}
 }
 
 // EffectiveModel is the exact id of conv's override, else of

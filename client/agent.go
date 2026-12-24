@@ -704,7 +704,9 @@ func (a *AgentProc) AvailableCommands() []CommandInfo {
 	return out
 }
 
-// Models returns a snapshot of the agent's last-seen available models.
+// Models returns a snapshot of the agent's last-seen available models:
+// from the newest session setup response, session/options answer or
+// config_option_update notification.
 // Empty until a session has been created (or ProbeModels has run).
 func (a *AgentProc) Models() (models []ModelInfo, currentID string) {
 	a.mu.Lock()

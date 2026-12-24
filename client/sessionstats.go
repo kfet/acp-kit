@@ -85,21 +85,27 @@ func (a *AgentProc) noteConfig(sid acp.SessionId, opts []acp.SessionConfigOption
 
 // noteUpdate records the stats a session notification carries. It
 // ignores a session with no sink (dropped or never registered), so a
-// late update cannot re-add an entry that DropSession removed.
+// late update cannot re-add an entry that DropSession removed. The
+// model list is process-wide, so it is kept in every case: an update can
+// arrive before the setup response that registers its session.
 func (a *AgentProc) noteUpdate(sid acp.SessionId, u acp.SessionUpdate) {
 	if u.ConfigOptionUpdate == nil && u.UsageUpdate == nil && u.SessionInfoUpdate == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	var ms *modelState
+	if c := u.ConfigOptionUpdate; c != nil {
+		if ms = modelsFromConfigOptions(c.ConfigOptions); ms != nil {
+			a.models = ms
+		}
+	}
 	if _, ok := a.sinks[sid]; !ok {
 		return
 	}
 	if c := u.ConfigOptionUpdate; c != nil {
 		a.noteConfig(sid, c.ConfigOptions)
-		if ms := modelsFromConfigOptions(c.ConfigOptions); ms != nil && ms.current != "" {
-			a.curModel[sid] = ms.current
-		}
+		a.noteModels(sid, ms)
 	}
 	if si := u.SessionInfoUpdate; si != nil {
 		a.noteTitleLocked(sid, si.Title)

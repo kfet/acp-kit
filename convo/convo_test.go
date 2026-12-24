@@ -539,25 +539,10 @@ func TestControllerACPSessionID(t *testing.T) {
 	}
 }
 
-// optionsAgent lists next on SessionOptions, as a session whose registry
-// has learned a new model does.
-type optionsAgent struct {
-	richAgent
-	next []client.ModelInfo
-	err  error
-}
-
-func (a *optionsAgent) SessionOptions(context.Context, string, acp.SessionId) ([]acp.SessionConfigOption, error) {
-	if a.err == nil {
-		a.models = a.next
-	}
-	return nil, a.err
-}
-
 func TestSelectorOverrideFollowsNewest(t *testing.T) {
 	ctx := context.Background()
 	old := []client.ModelInfo{{ID: "p/m-5"}, {ID: "p/m-5-6"}}
-	ag := &optionsAgent{next: old}
+	ag := &richAgent{}
 	ag.models, ag.current = old, "p/other"
 	var changed string
 	var logs []string
@@ -575,17 +560,9 @@ func TestSelectorOverrideFollowsNewest(t *testing.T) {
 	// One push per model, then the same session moves when a new one ships.
 	m.ApplyModel(ctx, "c", "s")
 	m.ApplyModel(ctx, "c", "s")
-	ag.next = append(old, client.ModelInfo{ID: "p/m-6"})
-	m.ApplyModel(ctx, "c", "s")
-	// A failed refresh keeps the last list; an unsupported one is not logged.
-	ag.err = client.ErrOptionsUnsupported
+	ag.models = append(old, client.ModelInfo{ID: "p/m-6"})
 	m.ApplyModel(ctx, "c", "s")
 	if len(logs) != 0 {
-		t.Fatalf("logs = %v", logs)
-	}
-	ag.err = errors.New("slow")
-	m.ApplyModel(ctx, "c", "s")
-	if len(logs) != 1 || !strings.Contains(logs[0], "slow") {
 		t.Fatalf("logs = %v", logs)
 	}
 	want := []string{"s=p/m-5-6", "s=p/m-6"}
@@ -593,9 +570,9 @@ func TestSelectorOverrideFollowsNewest(t *testing.T) {
 		t.Fatalf("set calls = %v, want %v", ag.setCalls, want)
 	}
 	// The family is gone: the session keeps its model, the choice stays.
-	ag.err, ag.next = nil, []client.ModelInfo{{ID: "p/other"}}
+	ag.models = []client.ModelInfo{{ID: "p/other"}}
 	m.ApplyModel(ctx, "c", "s")
-	if len(ag.setCalls) != 2 || len(logs) != 2 || m.EffectiveModel("c") != "p/other" {
+	if len(ag.setCalls) != 2 || len(logs) != 1 || m.EffectiveModel("c") != "p/other" {
 		t.Fatalf("set calls = %v, logs = %v", ag.setCalls, logs)
 	}
 	if id, _ := m.Overrides().Get("c"); id != "p/m-*" {
