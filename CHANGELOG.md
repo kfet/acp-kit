@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-24
+
 ### Added
 - `convo.Config.DefaultModel`: the model of every conversation with no override, an exact id or a selector. The Manager reads it at each turn and never copies it into a conversation, so a new default or a newer model reaches all of them.
 
