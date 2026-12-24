@@ -555,6 +555,11 @@ func (c controller) SetModelOverride(token, modelID string) error {
 		return ErrNoConversation
 	}
 	models, _ := c.AvailableModels()
+	// The override holds the exact id, never a selector.
+	modelID, err := command.SelectModelID(models, modelID)
+	if err != nil {
+		return err
+	}
 	if err := ValidateModel(models, modelID); err != nil {
 		return err
 	}

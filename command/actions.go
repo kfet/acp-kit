@@ -306,12 +306,25 @@ func (b *Broker) ModelList(filter string) (string, error) {
 	return sb.String(), nil
 }
 
-// SelectModel switches the sticky model for the conversation.
+// SelectModel switches the sticky model for the conversation. modelID
+// may be a selector (see LatestModel).
 func (b *Broker) SelectModel(convID, modelID string) error {
+	_, err := b.SelectModelID(convID, modelID)
+	return err
+}
+
+// SelectModelID is SelectModel, and it also returns the exact id that a
+// selector resolved to, for the caller to report.
+func (b *Broker) SelectModelID(convID, modelID string) (string, error) {
 	if b.ctrl == nil {
-		return ErrNoController
+		return "", ErrNoController
 	}
-	return b.ctrl.SetModelOverride(convID, modelID)
+	all, _ := b.ctrl.AvailableModels()
+	id, err := SelectModelID(all, modelID)
+	if err != nil {
+		return "", err
+	}
+	return id, b.ctrl.SetModelOverride(convID, id)
 }
 
 // NewSession drops the conversation's live session so the next turn

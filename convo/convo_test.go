@@ -310,6 +310,9 @@ func TestControllerHooksAndStatus(t *testing.T) {
 	if err := ctl.SetModelOverride("c", "a"); err != nil || changed != "c=a" {
 		t.Fatal(err, changed)
 	}
+	if err := ctl.SetModelOverride("c", "x/m-*"); !errors.Is(err, command.ErrNoModelMatch) || changed != "c=a" {
+		t.Fatal("a selector with no match must change nothing:", err, changed)
+	}
 	st := ctl.StatusFor("c")
 	if !st.HasSession || st.OverrideModel != "a" || st.Cost != "0.50 USD" || st.LastActivity != "1m0s" || st.Thinking != "high" {
 		t.Fatalf("status %+v", st)
@@ -530,5 +533,23 @@ func TestControllerACPSessionID(t *testing.T) {
 	none := newM(t, Config{Agent: &fakeAgent{}})
 	if _, ok := none.Controller().(command.SessionLocator).ACPSessionID("c"); ok {
 		t.Fatal("no Sessions configured")
+	}
+}
+
+func TestSetModelOverrideStoresExactID(t *testing.T) {
+	m := newM(t, Config{Agent: &fakeAgent{models: []client.ModelInfo{{ID: "p/m-5"}, {ID: "p/m-5-6"}}}})
+	if err := m.Controller().SetModelOverride("c", "p/m-*"); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := m.Overrides().Get("c"); id != "p/m-5-6" {
+		t.Fatalf("override = %q", id)
+	}
+	// With no model list yet, a selector must not reach the agent raw.
+	m = newM(t, Config{Agent: &fakeAgent{}})
+	if err := m.Controller().SetModelOverride("c", "p/m-*"); !errors.Is(err, command.ErrModelsUnknown) {
+		t.Fatal(err)
+	}
+	if _, ok := m.Overrides().Get("c"); ok {
+		t.Fatal("selector stored")
 	}
 }

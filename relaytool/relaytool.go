@@ -192,7 +192,7 @@ func (t *Tools) Tools() []Tool {
 		Description: "Switch this conversation to a different model. Takes effect from the next turn, " +
 			"not the one running now.",
 		Schema: objectSchemaReq(map[string]any{
-			"model_id": strProp("Exact model id, as returned by list_models."),
+			"model_id": strProp("Exact model id, as returned by list_models, or the newest of a family: \"anthropic/claude-opus-*\"."),
 		}, "model_id"),
 		Handler: t.wrap(func(conv string, args json.RawMessage) (string, error) {
 			var a struct {
@@ -204,10 +204,11 @@ func (t *Tools) Tools() []Tool {
 			if a.ModelID == "" {
 				return "", errors.New("model_id is required")
 			}
-			if err := t.cfg.Broker.SelectModel(conv, a.ModelID); err != nil {
+			id, err := t.cfg.Broker.SelectModelID(conv, a.ModelID)
+			if err != nil {
 				return "", err
 			}
-			return "Model set to " + a.ModelID + " for this conversation, from the next turn.", nil
+			return "Model set to " + id + " for this conversation, from the next turn.", nil
 		}),
 	}, {
 		Name: ToolNewSession,

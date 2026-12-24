@@ -239,6 +239,13 @@ func TestSetModel(t *testing.T) {
 	if err != nil || !strings.Contains(got, "m1") {
 		t.Fatalf("set_model = %q, %v", got, err)
 	}
+	c.models = []client.ModelInfo{{ID: "p/m-5"}, {ID: "p/m-6"}}
+	if got, err := call(t, tools, ToolSetModel, "conv", `{"model_id":"p/m-*"}`); err != nil || !strings.Contains(got, "Model set to p/m-6 ") {
+		t.Fatalf("set_model selector = %q, %v", got, err)
+	}
+	if _, err := call(t, tools, ToolSetModel, "conv", `{"model_id":"p/x-*"}`); err == nil {
+		t.Fatal("want no match")
+	}
 	c.setErr = errors.New("unknown model")
 	if _, err := call(t, tools, ToolSetModel, "conv", `{"model_id":"m9"}`); err == nil {
 		t.Fatal("want the Controller's error surfaced")

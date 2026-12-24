@@ -690,7 +690,8 @@ func capitalise(s string) string {
 // The arg goes through ResolveModel: an exact id switches; a fuzzy query
 // with exactly one best candidate switches too, and the reply echoes
 // the full id so an approximate match is never silent; anything else
-// lists what the filter matches.
+// lists what the filter matches. A selector ("anthropic/claude-opus-*",
+// see LatestModel) switches to the newest model it matches.
 func (b *Broker) model(convID, arg string) *Outcome {
 	if b.ctrl == nil {
 		return &Outcome{Text: "Session control is unavailable."}
@@ -699,16 +700,29 @@ func (b *Broker) model(convID, arg string) *Outcome {
 		return b.models("")
 	}
 	all, _ := b.ctrl.AvailableModels()
+	if IsSelector(arg) {
+		id, err := SelectModelID(all, arg)
+		if err != nil {
+			return &Outcome{Text: fmt.Sprintf("❌ %v. Use `%smodel` to see available ids.", err, DisplaySigil)}
+		}
+		return b.setModelVia(convID, arg, id)
+	}
 	exact, cands := ResolveModel(all, arg)
 	if exact {
 		return b.setModel(convID, arg)
 	}
 	if len(cands) == 1 {
-		o := b.setModel(convID, cands[0].ID)
-		o.Text = fmt.Sprintf("`%s` → `%s`\n", arg, cands[0].ID) + o.Text
-		return o
+		return b.setModelVia(convID, arg, cands[0].ID)
 	}
 	return b.models(arg)
+}
+
+// setModelVia is setModel for an id that arg resolved to; the reply
+// shows both, so an approximate choice is never silent.
+func (b *Broker) setModelVia(convID, arg, id string) *Outcome {
+	o := b.setModel(convID, id)
+	o.Text = fmt.Sprintf("`%s` → `%s`\n", arg, id) + o.Text
+	return o
 }
 
 // setModel switches the sticky model for the conversation.
