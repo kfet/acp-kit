@@ -8,6 +8,9 @@ once it leaves v0.
 
 ## [Unreleased]
 
+### Added
+- `command.AttachmentSaver`: an optional extension of `DownloadLinker`. With it, `fetch_attachment` saves the file on the agent's host and reports the path, so it works with a client that has no MCP files support.
+
 ## [0.63.0] - 2026-12-24
 
 ### Changed

@@ -52,6 +52,19 @@ type DownloadLinker interface {
 	DownloadLinkFor(convID, attachmentID string) (mcphost.DownloadTarget, error)
 }
 
+// AttachmentSaver is an OPTIONAL extension of DownloadLinker for a relay
+// that shares a filesystem with the agent. `fetch_attachment` then saves
+// the file itself and reports the path, so it needs no client support
+// for MCP files.
+type AttachmentSaver interface {
+	// SaveAttachment stores one of the attachments AttachmentsIn lists
+	// where the agent can read it, and returns its absolute path. ok is
+	// false, with a nil error, when the relay cannot save this file for
+	// the agent (another host, over a size cap): the tool then hands out
+	// a DownloadLinkFor target instead.
+	SaveAttachment(convID, attachmentID string) (path string, ok bool, err error)
+}
+
 // SetUploadTargeter supplies UploadTargeter separately; it takes
 // precedence over one implemented by the Poster or the Controller.
 func (b *Broker) SetUploadTargeter(u UploadTargeter) { b.upload = u }

@@ -23,6 +23,7 @@ var fixedTime = time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 // relay is a Controller with every optional capability, so the full
 // relaytool set registers.
 type relay struct {
+	saveTo   string // SaveAttachment's path; empty: cannot save
 	mu       sync.Mutex
 	posted   []string
 	files    []command.OutFile
@@ -104,6 +105,11 @@ func (r *relay) AttachmentsIn(string) ([]command.InboundAttachment, error) {
 func (r *relay) DownloadLinkFor(_, id string) (mcphost.DownloadTarget, error) {
 	return mcphost.DownloadTarget{URL: "https://downloads.example/" + id, Name: "report.txt", MimeType: "text/plain",
 		Size: 5, Digest: digest([]byte("hello")), ExpiresAt: fixedTime}, nil
+}
+
+// SaveAttachment saves nothing unless the test sets saveTo.
+func (r *relay) SaveAttachment(string, string) (string, bool, error) {
+	return r.saveTo, r.saveTo != "", nil
 }
 
 // put stands in for the client's https upload.
@@ -329,6 +335,19 @@ func TestRelaySendFileOutOfBand(t *testing.T) {
 		t.Fatalf("replayed requestState accepted: %q", text(r))
 	}
 	golden(t, "relaytool-send-file-oob", tp)
+}
+
+// TestRelaySavesAttachment: a relay that can save the file serves a
+// client without the files extension: a path in plain text, no download.
+func TestRelaySavesAttachment(t *testing.T) {
+	h, _, rl := relayHost(t, "")
+	rl.saveTo = "/work/inbox/report.txt"
+	listen(t, h)
+	plain, _ := connect(t, h, nil, "")
+	r := callTool(t, plain, &sdk.CallToolParams{Name: relaytool.ToolFetchAttachment, Arguments: map[string]any{"id": "a1"}})
+	if r.IsError || text(r) != "Attachment saved to /work/inbox/report.txt" {
+		t.Fatalf("text %q", text(r))
+	}
 }
 
 // TestRelayDownloadShape: fetch_attachment's download targets.

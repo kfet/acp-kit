@@ -146,3 +146,35 @@ func TestRegisterWithUploads(t *testing.T) {
 	defer func() { _ = h.Close() }()
 	newTools(t, &oobCtrl{}, nil).Register(h)
 }
+
+// saverCtrl adds AttachmentSaver.
+type saverCtrl struct {
+	oobCtrl
+	path    string
+	saved   bool
+	saveErr error
+}
+
+func (c *saverCtrl) SaveAttachment(_, _ string) (string, bool, error) {
+	return c.path, c.saved, c.saveErr
+}
+
+func TestFetchAttachmentSaves(t *testing.T) {
+	c := &saverCtrl{path: "/w/inbox/r.pdf", saved: true}
+	c.link = mcphost.DownloadTarget{URL: "https://dl/x", Name: "r.pdf", Size: 10}
+	tools := newTools(t, c, nil)
+	fetch := func() (mcphost.Result, error) {
+		return callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`)})
+	}
+	if r, err := fetch(); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" || len(r.Downloads) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	c.saved = false
+	if r, err := fetch(); err != nil || len(r.Downloads) != 1 {
+		t.Fatalf("no fallback to the link: %+v %v", r, err)
+	}
+	c.saveErr = errors.New("disk full")
+	if _, err := fetch(); err == nil {
+		t.Fatal("want error")
+	}
+}
