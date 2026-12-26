@@ -169,7 +169,27 @@ func TestFetchAttachmentSaves(t *testing.T) {
 	if r, err := fetch(); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" || len(r.Downloads) != 0 {
 		t.Fatalf("%+v %v", r, err)
 	}
+	full := func() (mcphost.Result, error) {
+		return callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`), Downloads: true})
+	}
+	// A client with MCP downloads gets the link, not a saved copy.
+	if r, err := full(); err != nil || len(r.Downloads) != 1 {
+		t.Fatalf("MCP download not used: %+v %v", r, err)
+	}
+	// No link can be made: save the file.
+	c.linkErr = errors.New("realm is not https")
+	if r, err := full(); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" {
+		t.Fatalf("no fallback to saving: %+v %v", r, err)
+	}
 	c.saved = false
+	if _, err := full(); !errors.Is(err, c.linkErr) {
+		t.Fatalf("want the link error, got %v", err)
+	}
+	c.saveErr = errors.New("disk full")
+	if _, err := full(); !errors.Is(err, c.linkErr) || !errors.Is(err, c.saveErr) {
+		t.Fatalf("want both errors, got %v", err)
+	}
+	c.linkErr, c.saveErr = nil, nil
 	if r, err := fetch(); err != nil || len(r.Downloads) != 1 {
 		t.Fatalf("no fallback to the link: %+v %v", r, err)
 	}

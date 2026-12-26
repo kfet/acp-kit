@@ -86,7 +86,8 @@ Implement `command.UploadTargeter` as well and large files skip the socket:
 the client uploads them to the platform and `send_file` posts the stored file.
 Implement `command.DownloadLinker` and the agent gets `list_attachments` and
 `fetch_attachment`, which hand a user's attachment to the client as an MCP
-download.
+download. Implement `command.AttachmentSaver` too, and a client without MCP
+downloads gets a saved file and its path.
 
 ## Surviving a consumer re-exec (`mcphost`)
 

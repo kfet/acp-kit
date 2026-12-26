@@ -53,15 +53,15 @@ type DownloadLinker interface {
 }
 
 // AttachmentSaver is an OPTIONAL extension of DownloadLinker for a relay
-// that shares a filesystem with the agent. `fetch_attachment` then saves
-// the file itself and reports the path, so it needs no client support
-// for MCP files.
+// that shares a filesystem with the agent. When the client does not
+// support MCP downloads, or no link can be made, `fetch_attachment`
+// saves the file itself and reports the path.
 type AttachmentSaver interface {
 	// SaveAttachment stores one of the attachments AttachmentsIn lists
 	// where the agent can read it, and returns its absolute path. ok is
 	// false, with a nil error, when the relay cannot save this file for
-	// the agent (another host, over a size cap): the tool then hands out
-	// a DownloadLinkFor target instead.
+	// the agent (another host, over a size cap): the tool then uses
+	// DownloadLinkFor.
 	SaveAttachment(convID, attachmentID string) (path string, ok bool, err error)
 }
 

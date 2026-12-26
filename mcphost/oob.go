@@ -126,6 +126,10 @@ type Call struct {
 	// Files holds the x-mcp-file arguments uploaded out of band, by
 	// argument name. Inline ones stay in Args (see DecodeFile).
 	Files map[string]UploadedFile
+	// Downloads reports that the client takes Result.Downloads. When it is
+	// false, a target becomes a text note, so a handler with another way
+	// to deliver the file must use it.
+	Downloads bool
 }
 
 // Result is a CallHandler's success value.

@@ -109,11 +109,11 @@ func (t *Tools) sendFileTool() Tool {
 }
 
 // attachmentTools exposes the conversation's inbound attachments: list
-// them, then fetch one by id. A relay on the agent's host saves the file
-// itself (command.AttachmentSaver), which works with every client.
-// Otherwise the client downloads the bytes from the platform's https URL
-// as an MCP download. The bytes never pass through the relay's MCP
-// socket or the model.
+// them, then fetch one by id. A client that supports MCP downloads gets
+// one from the platform's https URL. For any other client, or when that
+// link cannot be made, a relay on the agent's host saves the file itself
+// (command.AttachmentSaver). The bytes never pass through the relay's
+// MCP socket or the model.
 func (t *Tools) attachmentTools() []Tool {
 	listPlain, listFull := t.call(func(conv string, _ mcphost.Call) (mcphost.Result, error) {
 		d, _ := t.cfg.Broker.DownloadLinker()
@@ -146,24 +146,39 @@ func (t *Tools) attachmentTools() []Tool {
 			return mcphost.Result{}, errors.New("id is required: get one from " + ToolListAttachments)
 		}
 		d, _ := t.cfg.Broker.DownloadLinker()
-		if s, ok := d.(command.AttachmentSaver); ok {
-			path, saved, err := s.SaveAttachment(conv, a.ID)
+		link := func() (mcphost.Result, error) {
+			tgt, err := d.DownloadLinkFor(conv, a.ID)
 			if err != nil {
 				return mcphost.Result{}, err
 			}
-			if saved {
-				return mcphost.Result{Text: "Attachment saved to " + path}, nil
+			tgt.Name = command.SafeFileName(tgt.Name)
+			return mcphost.Result{
+				Text:      fmt.Sprintf("Attachment %s (%d bytes) is ready to download.", tgt.Name, tgt.Size),
+				Downloads: []mcphost.DownloadTarget{tgt},
+			}, nil
+		}
+		s, ok := d.(command.AttachmentSaver)
+		if !ok {
+			return link()
+		}
+		var linkErr error
+		if c.Downloads {
+			r, err := link()
+			if err == nil {
+				return r, nil
 			}
+			linkErr = err
 		}
-		tgt, err := d.DownloadLinkFor(conv, a.ID)
-		if err != nil {
-			return mcphost.Result{}, err
+		path, saved, err := s.SaveAttachment(conv, a.ID)
+		switch {
+		case err != nil:
+			return mcphost.Result{}, errors.Join(linkErr, err)
+		case saved:
+			return mcphost.Result{Text: "Attachment saved to " + path}, nil
+		case linkErr != nil:
+			return mcphost.Result{}, linkErr
 		}
-		tgt.Name = command.SafeFileName(tgt.Name)
-		return mcphost.Result{
-			Text:      fmt.Sprintf("Attachment %s (%d bytes) is ready to download.", tgt.Name, tgt.Size),
-			Downloads: []mcphost.DownloadTarget{tgt},
-		}, nil
+		return link()
 	})
 	return []Tool{{
 		Name: ToolListAttachments,

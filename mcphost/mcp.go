@@ -196,12 +196,13 @@ func (h *Host) handleToolCall(params json.RawMessage, sessionKey string) map[str
 	case len(specs) > 0:
 		return h.requestUploads(sessionKey, t, p.Arguments, specs)
 	}
-	res, err := t.handler(Call{SessionKey: sessionKey, Args: p.Arguments, Files: files})
+	_, download := clientDeclaresFiles(params)
+	download = download && h.filesCapability() != nil
+	res, err := t.handler(Call{SessionKey: sessionKey, Args: p.Arguments, Files: files, Downloads: download})
 	if err != nil {
 		return toolError(err.Error())
 	}
-	_, download := clientDeclaresFiles(params)
-	return withDownloads(okText(res.Text), res, download && h.filesCapability() != nil)
+	return withDownloads(okText(res.Text), res, download)
 }
 
 func okText(text string) map[string]any {

@@ -337,8 +337,8 @@ func TestRelaySendFileOutOfBand(t *testing.T) {
 	golden(t, "relaytool-send-file-oob", tp)
 }
 
-// TestRelaySavesAttachment: a relay that can save the file serves a
-// client without the files extension: a path in plain text, no download.
+// TestRelaySavesAttachment: a client without the files extension gets a
+// path in plain text; a client with it gets an MCP download.
 func TestRelaySavesAttachment(t *testing.T) {
 	h, _, rl := relayHost(t, "")
 	rl.saveTo = "/work/inbox/report.txt"
@@ -348,6 +348,12 @@ func TestRelaySavesAttachment(t *testing.T) {
 	if r.IsError || text(r) != "Attachment saved to /work/inbox/report.txt" {
 		t.Fatalf("text %q", text(r))
 	}
+	cs, tp := connect(t, h, firCaps(), "")
+	r = callTool(t, cs, &sdk.CallToolParams{Name: relaytool.ToolFetchAttachment, Arguments: map[string]any{"id": "a1"}})
+	if r.IsError || strings.Contains(text(r), "saved to") {
+		t.Fatalf("text %q", text(r))
+	}
+	shape(t, "downloads", tp.lastResult("tools/call"), checkDownloads)
 }
 
 // TestRelayDownloadShape: fetch_attachment's download targets.

@@ -9,7 +9,8 @@ once it leaves v0.
 ## [Unreleased]
 
 ### Added
-- `command.AttachmentSaver`: an optional extension of `DownloadLinker`. With it, `fetch_attachment` saves the file on the agent's host and reports the path, so it works with a client that has no MCP files support.
+- `command.AttachmentSaver`: an optional extension of `DownloadLinker`. For a client without MCP downloads, `fetch_attachment` saves the file on the agent's host and reports the path. A client with MCP downloads still gets a download target, and a saved file only when no link can be made.
+- `mcphost.Call.Downloads`: tells a tool whether the client accepts MCP downloads.
 
 ## [0.63.0] - 2026-12-24
 
