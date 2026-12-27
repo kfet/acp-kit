@@ -149,6 +149,18 @@ CONF: your confidence 0-9.`
 // fork prompt has no timeout of its own. Text may be empty when the
 // fork gave only a verdict.
 func (i *Interjector) Ask(ctx context.Context, conv, cwd string, parent acp.SessionId, text string) (Reply, error) {
+	return i.ask(ctx, conv, cwd, parent, text, false)
+}
+
+// AskInform is Ask for a text the main session must have, e.g. one that
+// names files the user sent. A verdict that would keep it from main
+// (None, or too little confidence) becomes Inform. After an Abort, Take
+// hands the exchange to the next main prompt.
+func (i *Interjector) AskInform(ctx context.Context, conv, cwd string, parent acp.SessionId, text string) (Reply, error) {
+	return i.ask(ctx, conv, cwd, parent, text, true)
+}
+
+func (i *Interjector) ask(ctx context.Context, conv, cwd string, parent acp.SessionId, text string, inform bool) (Reply, error) {
 	col := &collector{}
 	fork, err := i.agent.ForkSession(ctx, cwd, parent, "", col)
 	if err != nil {
@@ -161,6 +173,9 @@ func (i *Interjector) Ask(ctx context.Context, conv, cwd string, parent acp.Sess
 	r := Parse(col.text())
 	if r.Conf < i.minConf {
 		r.Action = None
+	}
+	if inform && r.Action == None {
+		r.Action = Inform
 	}
 	if r.Action != Inform {
 		r.Note = ""
@@ -178,7 +193,7 @@ func (i *Interjector) Ask(ctx context.Context, conv, cwd string, parent acp.Sess
 	i.mu.Lock()
 	s := i.sideOf(conv)
 	s.qa = append(s.qa, qa)
-	if !r.Delivered {
+	if !r.Delivered || inform && r.Action == Abort {
 		s.pending = append(s.pending, qa)
 	}
 	i.mu.Unlock()

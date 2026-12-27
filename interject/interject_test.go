@@ -183,3 +183,27 @@ func TestAskErrors(t *testing.T) {
 }
 
 var _ Agent = (*client.AgentProc)(nil)
+
+func TestAskInform(t *testing.T) {
+	f := &fake{steer: true}
+	ij := New(f, Config{Enabled: true})
+	// None and a verdict below the confidence gate both become Inform.
+	for i, out := range []string{"ok\n1 9", "ok\n3 2", "ok"} {
+		f.out = out
+		r, err := ij.AskInform(context.Background(), "c", "/", "main", "file")
+		if err != nil || r.Action != Inform || !r.Delivered || f.ext[i]["mode"] != "steer" {
+			t.Fatal(out, r, err, f.ext)
+		}
+	}
+	if p := ij.Take("c"); p != "" {
+		t.Fatal(p)
+	}
+	// Abort stays, and the next main prompt gets the text.
+	f.out = "stopping\n3 9"
+	if r, err := ij.AskInform(context.Background(), "c", "/", "main", "stop, use this"); err != nil || r.Action != Abort {
+		t.Fatal(r, err)
+	}
+	if p := ij.Take("c"); !strings.Contains(p, "Q: stop, use this") {
+		t.Fatal(p)
+	}
+}
