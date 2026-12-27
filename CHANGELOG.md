@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-26
+
 ### Added
 - `interject.AskInform`: `Ask` for a message that the main session must have, for example one that names files. A verdict that would keep it from the main turn becomes Inform.
 
