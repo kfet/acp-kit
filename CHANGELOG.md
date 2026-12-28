@@ -8,6 +8,11 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-28
+
+### Added
+- `statusline.StateSegment` and the topic state names: the footer segment that says `✅ done`, `👉 needs you`, `⏳ waiting` or `⛔ blocked`. It never says done while work is live.
+
 ## [0.65.0] - 2026-12-26
 
 ### Added
