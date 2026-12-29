@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-28
+
 ### Security
 - `fetch_attachment` saves the file whenever the relay can (`command.AttachmentSaver`), also for a client with MCP downloads. Before, such a client got a download link, which works without a login. It makes no link for a client that cannot use one.
 
