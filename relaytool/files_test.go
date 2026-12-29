@@ -20,6 +20,7 @@ type oobCtrl struct {
 	attsErr   error
 	link      mcphost.DownloadTarget
 	linkErr   error
+	links     int // DownloadLinkFor calls
 }
 
 func (c *oobCtrl) UploadTargetFor(conv string, s mcphost.UploadSpec) (mcphost.UploadTarget, error) {
@@ -37,6 +38,7 @@ func (c *oobCtrl) AttachmentsIn(string) ([]command.InboundAttachment, error) {
 	return c.atts, c.attsErr
 }
 func (c *oobCtrl) DownloadLinkFor(_, id string) (mcphost.DownloadTarget, error) {
+	c.links++
 	return c.link, c.linkErr
 }
 
@@ -122,7 +124,7 @@ func TestAttachmentTools(t *testing.T) {
 		t.Fatal("want error")
 	}
 	c.link = mcphost.DownloadTarget{URL: "https://dl/x", Name: "../r.pdf", Size: 10}
-	r, err := callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`)})
+	r, err := callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`), Downloads: true})
 	if err != nil || len(r.Downloads) != 1 || r.Downloads[0].Name != "r.pdf" {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -163,38 +165,30 @@ func TestFetchAttachmentSaves(t *testing.T) {
 	c := &saverCtrl{path: "/w/inbox/r.pdf", saved: true}
 	c.link = mcphost.DownloadTarget{URL: "https://dl/x", Name: "r.pdf", Size: 10}
 	tools := newTools(t, c, nil)
-	fetch := func() (mcphost.Result, error) {
-		return callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`)})
+	fetch := func(downloads bool) (mcphost.Result, error) {
+		return callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`), Downloads: downloads})
 	}
-	if r, err := fetch(); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" || len(r.Downloads) != 0 {
+	// The relay can save: no link is made, whatever the client supports.
+	for _, downloads := range []bool{false, true} {
+		if r, err := fetch(downloads); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" || len(r.Downloads) != 0 || c.links != 0 {
+			t.Fatalf("downloads %v: %+v %v, links %d", downloads, r, err, c.links)
+		}
+	}
+	// It cannot: a client with MCP downloads gets a link, others an error.
+	c.saved = false
+	if _, err := fetch(false); err == nil || c.links != 0 {
+		t.Fatalf("err %v, links %d", err, c.links)
+	}
+	if r, err := fetch(true); err != nil || len(r.Downloads) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
-	full := func() (mcphost.Result, error) {
-		return callFull(t, tools, ToolFetchAttachment, mcphost.Call{SessionKey: "k", Args: json.RawMessage(`{"id":"a1"}`), Downloads: true})
-	}
-	// A client with MCP downloads gets the link, not a saved copy.
-	if r, err := full(); err != nil || len(r.Downloads) != 1 {
-		t.Fatalf("MCP download not used: %+v %v", r, err)
-	}
-	// No link can be made: save the file.
-	c.linkErr = errors.New("realm is not https")
-	if r, err := full(); err != nil || r.Text != "Attachment saved to /w/inbox/r.pdf" {
-		t.Fatalf("no fallback to saving: %+v %v", r, err)
-	}
-	c.saved = false
-	if _, err := full(); !errors.Is(err, c.linkErr) {
+	c.linkErr = errors.New("links are off")
+	if _, err := fetch(true); !errors.Is(err, c.linkErr) {
 		t.Fatalf("want the link error, got %v", err)
 	}
-	c.saveErr = errors.New("disk full")
-	if _, err := full(); !errors.Is(err, c.linkErr) || !errors.Is(err, c.saveErr) {
-		t.Fatalf("want both errors, got %v", err)
-	}
-	c.linkErr, c.saveErr = nil, nil
-	if r, err := fetch(); err != nil || len(r.Downloads) != 1 {
-		t.Fatalf("no fallback to the link: %+v %v", r, err)
-	}
-	c.saveErr = errors.New("disk full")
-	if _, err := fetch(); err == nil {
-		t.Fatal("want error")
+	// A failed save never turns into a link.
+	c.links, c.linkErr, c.saveErr = 0, nil, errors.New("disk full")
+	if _, err := fetch(true); !errors.Is(err, c.saveErr) || c.links != 0 {
+		t.Fatalf("err %v, links %d", err, c.links)
 	}
 }

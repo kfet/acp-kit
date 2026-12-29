@@ -271,12 +271,14 @@ func TestRelayToolsRoundTrip(t *testing.T) {
 			for _, n := range order(names) {
 				c := toolCases[n]
 				r := callTool(t, cs, &sdk.CallToolParams{Name: n, Arguments: c.args})
-				if r.IsError {
-					t.Fatalf("%s: isError: %q", n, text(r))
+				// No clientCapabilities _meta before 2026-07-28: no target,
+				// and this relay cannot save, so the call fails.
+				noDownload := v != "" && n == relaytool.ToolFetchAttachment
+				if r.IsError != noDownload {
+					t.Fatalf("%s: isError = %v: %q", n, r.IsError, text(r))
 				}
 				switch {
-				case v != "" && n == relaytool.ToolFetchAttachment:
-					// No clientCapabilities _meta before 2026-07-28: a note, not a target.
+				case noDownload:
 					wantText("does not accept MCP file downloads")(t, r, rl)
 				case c.check != nil:
 					c.check(t, r, rl)
@@ -337,8 +339,8 @@ func TestRelaySendFileOutOfBand(t *testing.T) {
 	golden(t, "relaytool-send-file-oob", tp)
 }
 
-// TestRelaySavesAttachment: a client without the files extension gets a
-// path in plain text; a client with it gets an MCP download.
+// TestRelaySavesAttachment: a relay that can save the file never makes a
+// link, with or without the files extension in the client.
 func TestRelaySavesAttachment(t *testing.T) {
 	h, _, rl := relayHost(t, "")
 	rl.saveTo = "/work/inbox/report.txt"
@@ -348,12 +350,11 @@ func TestRelaySavesAttachment(t *testing.T) {
 	if r.IsError || text(r) != "Attachment saved to /work/inbox/report.txt" {
 		t.Fatalf("text %q", text(r))
 	}
-	cs, tp := connect(t, h, firCaps(), "")
+	cs, _ := connect(t, h, firCaps(), "")
 	r = callTool(t, cs, &sdk.CallToolParams{Name: relaytool.ToolFetchAttachment, Arguments: map[string]any{"id": "a1"}})
-	if r.IsError || strings.Contains(text(r), "saved to") {
-		t.Fatalf("text %q", text(r))
+	if _, link := r.Meta[mcphost.FilesExtension]; link || r.IsError || text(r) != "Attachment saved to /work/inbox/report.txt" {
+		t.Fatalf("meta %v text %q", r.Meta, text(r))
 	}
-	shape(t, "downloads", tp.lastResult("tools/call"), checkDownloads)
 }
 
 // TestRelayDownloadShape: fetch_attachment's download targets.
@@ -364,7 +365,7 @@ func TestRelayDownloadShape(t *testing.T) {
 	callTool(t, cs, &sdk.CallToolParams{Name: relaytool.ToolFetchAttachment, Arguments: map[string]any{"id": "a1"}})
 	shape(t, "downloads", tp.lastResult("tools/call"), checkDownloads)
 
-	// A client that cannot take downloads gets a note instead.
+	// A client that cannot take downloads gets an error instead.
 	plain, _ := connect(t, h, nil, "")
 	r := callTool(t, plain, &sdk.CallToolParams{Name: relaytool.ToolFetchAttachment, Arguments: map[string]any{"id": "a1"}})
 	if _, ok := r.Meta[mcphost.FilesExtension]; ok || !strings.Contains(text(r), "does not accept MCP file downloads") {

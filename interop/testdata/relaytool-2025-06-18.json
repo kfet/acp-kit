@@ -287,14 +287,11 @@
     "result": {
       "content": [
         {
-          "text": "Attachment report.txt (5 bytes) is ready to download.",
-          "type": "text"
-        },
-        {
-          "text": "[file \"report.txt\" unavailable: this client does not accept MCP file downloads]",
+          "text": "the relay cannot save this file for you, and this client does not accept MCP file downloads",
           "type": "text"
         }
-      ]
+      ],
+      "isError": true
     }
   },
   {
