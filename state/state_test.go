@@ -323,6 +323,38 @@ func TestGCDropsStaleSessions(t *testing.T) {
 	}
 }
 
+// A turn can run longer than IdleTimeout. GC must not close its session, and
+// the idle window starts again when the turn ends.
+func TestGCKeepsSessionWithRunningTurn(t *testing.T) {
+	ag := &closingAgent{}
+	m := newManagerT(t, Config{Agent: ag, IdleTimeout: time.Minute})
+	s, _ := m.GetOrCreate(context.Background(), "conv1", stubSink{})
+	backdate := func() {
+		m.mu.Lock()
+		s.lastUsed = time.Now().Add(-time.Hour)
+		m.mu.Unlock()
+	}
+	s.Mu.Lock() // the turn runs
+	backdate()
+	m.GCOnce()
+	if m.Len() != 1 || len(ag.closes) != 0 || len(ag.drops) != 0 {
+		t.Fatalf("running: len = %d, closes = %v, drops = %v", m.Len(), ag.closes, ag.drops)
+	}
+	s.Mu.Unlock()
+	m.GCOnce()
+	if m.Len() != 1 {
+		t.Fatal("session dropped right after its turn ended")
+	}
+	backdate()
+	m.GCOnce()
+	if m.Len() != 0 || len(ag.closes) != 1 {
+		t.Fatalf("idle: len = %d, closes = %v", m.Len(), ag.closes)
+	}
+	if !s.Mu.TryLock() {
+		t.Fatal("GC left the session locked")
+	}
+}
+
 func TestRunCancellableAndZeroPeriodFallback(t *testing.T) {
 	ag := &fakeAgent{}
 	m := newManagerT(t, Config{Agent: ag, IdleTimeout: time.Second})

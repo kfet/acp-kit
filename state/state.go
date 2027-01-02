@@ -77,7 +77,8 @@ type Session struct {
 	Cwd       string
 
 	// Mu serializes prompt submission for this session. ACP allows one
-	// outstanding prompt per session at a time.
+	// outstanding prompt per session at a time. Hold it for the whole turn:
+	// idle GC closes a session only when Mu is free.
 	Mu sync.Mutex
 
 	lastUsed                  time.Time
@@ -283,6 +284,8 @@ type SessionCloser interface {
 const gcCloseTimeout = 5 * time.Second
 
 // GCOnce drops stale in-memory sessions and leaves their cwd dirs intact.
+// A session whose Mu is held has a running turn and is never stale, however
+// long the turn takes.
 // When the Agent implements SessionCloser, each stale session is first
 // closed on the agent (errors are logged and ignored) so the agent can
 // free its per-session subprocesses.
@@ -291,10 +294,16 @@ func (m *Manager) GCOnce() {
 	m.mu.Lock()
 	var stale []*Session
 	for key, s := range m.byKey {
-		if s.lastUsed.Before(cutoff) {
-			stale = append(stale, s)
-			delete(m.byKey, key)
+		if !s.lastUsed.Before(cutoff) {
+			continue
 		}
+		if !s.Mu.TryLock() { // a turn is running: that is use
+			s.lastUsed = time.Now()
+			continue
+		}
+		s.Mu.Unlock()
+		stale = append(stale, s)
+		delete(m.byKey, key)
 	}
 	m.mu.Unlock()
 	for _, s := range stale {
