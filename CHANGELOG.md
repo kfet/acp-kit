@@ -8,6 +8,8 @@ once it leaves v0.
 
 ## [Unreleased]
 
+## [0.67.1] - 2027-01-01
+
 ### Fixed
 - `state`: idle GC no longer closes a session whose turn is still running. A turn longer than `IdleTimeout` (30 minutes) was cut: its tools stopped, and later updates had no sink, so the relay reported the agent as wedged. GC now skips a session whose `Mu` is held, and the idle window starts again after the turn.
 
